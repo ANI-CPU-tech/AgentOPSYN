@@ -9,6 +9,8 @@ celery
 redis
 pgvector
 numpy<2
-sentence-transformers
+# Newer releases break with the torch 2.4.1 pinned in the Dockerfile
+sentence-transformers<4
+transformers<5
 requests
 cryptography

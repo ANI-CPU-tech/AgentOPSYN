@@ -47,3 +47,7 @@ build/
 # 📄 Misc
 *.bak
 *.tmp
+
+# Graphify: keep the graph, ignore local cache and state
+graphify-out/cache/
+graphify-out/.graphify_*
