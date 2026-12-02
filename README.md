@@ -12,188 +12,39 @@ Instead of manually digging through dashboards and logs, you can:
 
 ---
 
-## Vision
+## Project docs
 
-AgentOPSYN is a control plane for developer operations, powered by:
+| Read | For |
+|---|---|
+| [Plan](PLAN.md) | Work order and progress |
+| [Decisions](docs/DECISIONS.md) | Answers and open questions |
+| [Architecture](docs/ARCHITECTURE.md) | Current and target design |
+| [MCP](docs/MCP.md) | Tool gateway design |
+| [Security](docs/SECURITY.md) | Safety rules |
+| [Known issues](docs/KNOWN_ISSUES.md) | Bugs and gaps |
+| [API](docs/API.md) | Web endpoints |
+| [Development](docs/DEVELOPMENT.md) | Setup and commands |
+| [AI agent rules](AGENTS.md) | Rules for coding agents |
 
-- Retrieval-Augmented Generation (RAG)
-- Tool-integrated AI agents
-- Real-time system insights
+## Today
 
----
+- **Backend:** Django, Celery, Postgres with pgvector, Redis
+- **Website:** Next.js and TypeScript
+- **AI:** Groq
+- **Tools:** API-key integrations; the move to MCP is planned, not built
 
-## Tech Stack
+## Start
 
-### Backend
-- Python (Django)
-- PostgreSQL
-- psycopg
-- Django REST Framework (planned)
+Follow [Development](docs/DEVELOPMENT.md). Then open:
 
-### Frontend
-- React (Vite)
-- TypeScript
-
-### Infrastructure
-- Docker
-- Docker Compose
-
-### AI / Integrations (Planned / Partial)
-- Groq API
-- Hugging Face
-- GitHub, Slack, Notion, Jira integrations
-
----
-
-## Project Structure
-
-```
-AgentOPSYN/
-│
-├── backend/
-│   ├── backend/          # Django core config
-│   ├── accounts/         # Auth system
-│   ├── agent/            # AI agent logic
-│   ├── approvals/        # Workflow approvals
-│   ├── integrations/     # External tools
-│   ├── knowledge/        # RAG / embeddings layer
-│   ├── runbooks/         # Automated workflows
-│   ├── manage.py
-│   ├── requirements.txt
-│   ├── Dockerfile
-│   ├── wait_for_db.py
-│   └── .env              # Not committed
-│
-├── frontend/
-│   ├── public/
-│   ├── src/
-│   │   ├── app/
-│   │   │   ├── dashboard/
-│   │   │   ├── login/
-│   │   │   ├── register/
-│   │   │   ├── runbooks/
-│   │   │   ├── layout.tsx
-│   │   │   └── page.tsx
-│   │   ├── components/
-│   │   │   ├── AgentChat.tsx
-│   │   │   └── IntegrationManager.tsx
-│   │   ├── utils/
-│   │   │   └── api.ts
-│   ├── Dockerfile
-│   ├── package.json
-│   └── ...
-│
-├── docker-compose.yml
-└── README.md
-```
-
----
-
-## Environment Variables
-
-Create a `.env` file inside `backend/`:
-
-```
-SECRET_KEY=your-secret-key
-DEBUG=True
-
-DB_NAME=agentopsyn_db
-DB_USER=agentopsyn_user
-DB_PASSWORD=strongpassword123
-DB_HOST=db
-DB_PORT=5432
-
-CORS_ALLOWED_ORIGINS=http://localhost:3000
-
-FERNET_KEY=your-fernet-key
-GROQ_API_KEY=your-groq-key
-HF_TOKEN=your-huggingface-token
-```
-
----
-
-## Generating Required Keys
-
-### Django SECRET_KEY
-
-Run this command:
-
-```bash
-python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
-```
-
----
-
-### FERNET_KEY
-
-Run:
-
-```python
-from cryptography.fernet import Fernet
-print(Fernet.generate_key().decode())
-```
-
----
-
-## Setup Instructions
-
-### 1. Prerequisites
-
-- Docker
-- Docker Compose
-
----
-
-### 2. Build and Run
-
-```bash
-docker compose up --build
-```
-
----
-
-### 3. Run Migrations
-
-```bash
-docker exec -it agentopsyn_backend python manage.py migrate
-```
-
-Optional:
-
-```bash
-docker exec -it agentopsyn_backend python manage.py createsuperuser
-```
-
----
-
-### 4. Install Frontend Dependency
-
-```bash
-docker exec -it agentopsyn_frontend npm install axios
-```
-
----
-
-### 5. Access Application
-
-Backend: http://localhost:8000  
-Frontend: http://localhost:3000 (if configured)
-
----
-
-## Useful Commands
-
-```bash
-docker compose up
-docker compose up -d
-docker compose down
-docker compose up --build
-docker compose logs -f
-```
+- Website: http://localhost:3000
+- Backend admin: http://localhost:8000/admin/
 
 ---
 
 ## Integration Tokens Setup
+
+These steps are for the current API-key integrations.
 
 ### GitHub Token
 
@@ -215,15 +66,14 @@ docker compose logs -f
 
 ---
 
-### Slack Token
+### Slack Webhook
 
-1. Go to https://api.slack.com/apps  
-2. Create app  
-3. Add OAuth scopes:
-   - channels:read
-   - chat:write
-   - users:read  
-4. Install app and copy bot token  
+The current form needs a webhook address, not a bot token.
+
+1. Go to https://api.slack.com/apps
+2. Create an app
+3. Turn on **Incoming Webhooks**
+4. Add a webhook to a channel and copy its address
 
 ---
 
@@ -231,45 +81,7 @@ docker compose logs -f
 
 1. Go to https://id.atlassian.com/manage-profile/security/api-tokens  
 2. Create token  
-3. Use email and token for authentication  
-
----
-
-### Groq API Key
-
-1. Go to https://console.groq.com  
-2. Generate API key  
-
----
-
-### Hugging Face Token
-
-1. Go to https://huggingface.co/settings/tokens  
-2. Create token  
-
----
-
-## Development Guidelines
-
-### Backend
-- Use modular Django apps
-- Keep integrations isolated
-- Put business logic in services
-
-### Frontend
-- Use reusable components
-- Keep API calls inside `utils/api.ts`
-- Maintain clean routing
-
----
-
-## Current Status
-
-- Docker setup working  
-- Backend running  
-- Database connected  
-- APIs in progress  
-- Agent system under development  
+3. Use email and token for authentication
 
 ---
 
