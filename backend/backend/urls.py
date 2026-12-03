@@ -26,4 +26,5 @@ urlpatterns = [
     path("api/", include("agent.urls")),
     path("api/", include("approvals.urls")),
     path("api/", include("runbooks.urls")),
+    path("api/mcp/", include("gateway.urls")),
 ]

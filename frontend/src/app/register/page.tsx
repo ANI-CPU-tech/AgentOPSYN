@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { errorText, startSession } from '@/utils/api';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -15,7 +16,7 @@ export default function RegisterPage() {
   // Toggle state for Create vs Join
   const [isJoining, setIsJoining] = useState<boolean>(false);
   const [orgName, setOrgName] = useState<string>(''); 
-  const [orgId, setOrgId] = useState<string>(''); 
+  const [inviteCode, setInviteCode] = useState<string>(''); 
   
   const [error, setError] = useState<string | null>(null);
 
@@ -25,29 +26,15 @@ export default function RegisterPage() {
     setIsLoading(true);
 
     // Build the payload dynamically based on what they are trying to do
-    const payload: any = { email, password };
-    if (isJoining) {
-      payload.org_id = orgId;
-    } else {
-      payload.org_name = orgName;
-    }
+    const payload = isJoining
+      ? { email, password, invite_code: inviteCode.trim() }
+      : { email, password, org_name: orgName };
 
     try {
-      const res = await fetch('http://localhost:8000/api/auth/register/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      if (res.ok) {
-        alert('Registration successful! Please login.');
-        router.push('/login');
-      } else {
-        const data = await res.json();
-        setError(JSON.stringify(data));
-      }
+      await startSession('/auth/register/', payload);
+      router.push('/dashboard');
     } catch (err) {
-      setError('Network error occurred.');
+      setError(errorText(err));
     } finally {
       setIsLoading(false);
     }
@@ -58,7 +45,7 @@ export default function RegisterPage() {
       <div className="w-full max-w-md bg-[#1e2030] rounded-xl shadow-2xl border border-gray-700/50 p-8">
         
         <div className="mb-6 text-center">
-          <div className="text-xs font-mono text-rose-500 mb-2 uppercase tracking-widest">// System Access</div>
+          <div className="text-xs font-mono text-rose-500 mb-2 uppercase tracking-widest">{'// System Access'}</div>
           <h1 className="text-3xl font-bold text-white tracking-tight">Register for OPSYN</h1>
         </div>
         
@@ -109,12 +96,12 @@ export default function RegisterPage() {
           <div className="pt-2 border-t border-gray-700/50 mt-4">
             {isJoining ? (
               <div>
-                <label className="block text-sm font-medium text-gray-300 mb-1.5">Invite Code (Org ID)</label>
+                <label className="block text-sm font-medium text-gray-300 mb-1.5">Invite Code</label>
                 <input 
                   type="text" 
-                  placeholder="e.g., 550e8400-e29b-41d4-a716-446655440000"
-                  value={orgId} 
-                  onChange={(e) => setOrgId(e.target.value)} 
+                  placeholder="Ask an admin for a code"
+                  value={inviteCode} 
+                  onChange={(e) => setInviteCode(e.target.value)} 
                   required 
                   className="w-full bg-[#161722] text-white border border-gray-600 rounded-lg py-2.5 px-4 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 transition-all font-mono text-sm placeholder-gray-600"
                 />

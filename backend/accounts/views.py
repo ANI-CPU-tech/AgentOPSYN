@@ -1,103 +1,192 @@
-from django.shortcuts import render
-from django.utils import timezone
-from accounts import permissions, serializers
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.permissions import IsAuthenticated, AllowAny
-from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.exceptions import TokenError
+import hashlib
 
-from .models import APIKey, Team, User
+from django.conf import settings
+from django.contrib.auth.hashers import make_password
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle, SimpleRateThrottle
+from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from .models import APIKey, Invite, Team, User
 from .serializers import (
     RegisterSerializer,
     UserSerializer,
     UpdateProfileSerializer,
     APIKeySerializer,
     CreateAPIKeySerializer,
+    InviteSerializer,
     TeamSerializer,
 )
 from .permissions import IsAdmin
 
 
+def _session_response(user, status_code=status.HTTP_200_OK):
+    """Access token goes in the body; refresh token only in an HttpOnly cookie."""
+    refresh = RefreshToken.for_user(user)
+    response = Response(
+        {"access": str(refresh.access_token), "user": UserSerializer(user).data},
+        status=status_code,
+    )
+    _set_refresh_cookie(response, str(refresh))
+    return response
+
+
+def _set_refresh_cookie(response, token):
+    response.set_cookie(
+        settings.REFRESH_COOKIE_NAME,
+        token,
+        max_age=int(settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds()),
+        path=settings.REFRESH_COOKIE_PATH,
+        httponly=True,
+        secure=not settings.DEBUG,
+        samesite="Strict",
+    )
+
+
+def _clear_refresh_cookie(response):
+    response.delete_cookie(
+        settings.REFRESH_COOKIE_NAME,
+        path=settings.REFRESH_COOKIE_PATH,
+        samesite="Strict",
+    )
+    return response
+
+
+class HasCustomHeader(BasePermission):
+    """Cookie endpoints need this header. Other sites cannot send it without CORS."""
+
+    def has_permission(self, request, view):
+        return request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+
+class LoginEmailThrottle(SimpleRateThrottle):
+    scope = "login_email"
+
+    def get_cache_key(self, request, view):
+        email = str(request.data.get("email", "")).strip().lower()
+        if not email:
+            return None
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": hashlib.sha256(email.encode()).hexdigest(),
+        }
+
+
 class RegisterView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
 
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-
-        refresh = RefreshToken.for_user(user)
-        return Response(
-            {
-                "user": UserSerializer(user).data,
-                "access": str(refresh.access_token),
-                "refresh": str(refresh),
-            },
-            status=status.HTTP_201_CREATED,
-        )
+        return _session_response(serializer.save(), status.HTTP_201_CREATED)
 
 
 class LoginView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle, LoginEmailThrottle]
+    throttle_scope = "login"
 
     def post(self, request):
-        email = request.data.get("email", "").strip().lower()
-        password = request.data.get("password", "")
+        email = str(request.data.get("email", "")).strip()
+        password = str(request.data.get("password", ""))
 
-        try:
-            from .models import User
-
-            user = User.objects.get(email=email)
-
-        except User.DoesNotExist:
+        # Older accounts may be stored with capital letters.
+        user = (
+            User.objects.filter(email=email.lower()).first()
+            or User.objects.filter(email__iexact=email).first()
+        )
+        if user is None:
+            # Same work for unknown emails, so timing does not reveal accounts.
+            make_password(password)
+        if user is None or not user.check_password(password) or not user.is_active:
             return Response(
-                {"detail": "Invalid Credentials"}, status=status.HTTP_401_UNAUTHORIZED
-            )
-
-        if not user.check_password(password):
-            return Response(
-                {"detail": "Invalid credentials."}, status=status.HTTP_401_UNAUTHORIZED
-            )
-
-        if not user.is_active:
-            return Response(
-                {"detail": "Account is disabled"}, status=status.HTTP_403_FORBIDDEN
+                {"detail": "Invalid email or password."},
+                status=status.HTTP_401_UNAUTHORIZED,
             )
 
         user.last_login_at = timezone.now()
         user.save(update_fields=["last_login_at"])
+        return _session_response(user)
 
-        refresh = RefreshToken.for_user(user)
-        return Response(
-            {
-                "access": str(refresh.access_token),
-                "refresh": str(refresh),
-                "user": UserSerializer(user).data,
-            }
+
+class RefreshView(APIView):
+    authentication_classes = []
+    permission_classes = [HasCustomHeader]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "refresh"
+
+    def post(self, request):
+        raw = request.COOKIES.get(settings.REFRESH_COOKIE_NAME)
+        denied = Response(
+            {"detail": "Please log in again."}, status=status.HTTP_401_UNAUTHORIZED
         )
+        if not raw:
+            return denied
+        serializer = TokenRefreshSerializer(data={"refresh": raw})
+        try:
+            user_id = RefreshToken(raw).get("user_id")
+            if not User.objects.filter(pk=user_id, is_active=True).exists():
+                return _clear_refresh_cookie(denied)
+            serializer.is_valid(raise_exception=True)
+        except (TokenError, InvalidToken, AuthenticationFailed):
+            return _clear_refresh_cookie(denied)
+        response = Response({"access": serializer.validated_data["access"]})
+        _set_refresh_cookie(response, serializer.validated_data["refresh"])
+        return response
 
 
 class LogoutView(APIView):
-    permission_classes = [IsAuthenticated]
+    authentication_classes = []
+    permission_classes = [HasCustomHeader]
 
     def post(self, request):
-        refresh_token = request.data.get("refresh")
-        if not refresh_token:
-            return Response(
-                {"detail": "refresh token is required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        try:
-            token = RefreshToken(refresh_token)
-            token.blacklist()
-        except TokenError:
-            return Response(
-                {"detail": "Invalid or already blacklisted token."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return Response(status=status.HTTP_205_RESET_CONTENT)
+        raw = request.COOKIES.get(settings.REFRESH_COOKIE_NAME)
+        if raw:
+            try:
+                RefreshToken(raw).blacklist()
+            except TokenError:
+                pass  # Already expired or cancelled.
+        return _clear_refresh_cookie(Response(status=status.HTTP_204_NO_CONTENT))
+
+
+class InviteListCreateView(APIView):
+    permission_classes = [IsAdmin]
+
+    def get(self, request):
+        invites = Invite.objects.filter(org=request.user.org).order_by("-created_at")
+        return Response(InviteSerializer(invites[:100], many=True).data)
+
+    def post(self, request):
+        serializer = InviteSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        invite = serializer.save()
+        # The code is shown only once. We store just its hash.
+        return Response(
+            {**InviteSerializer(invite).data, "code": invite.raw_code},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class InviteDetailView(APIView):
+    permission_classes = [IsAdmin]
+
+    def delete(self, request, pk):
+        deleted, _ = Invite.objects.filter(
+            pk=pk, org=request.user.org, used_at__isnull=True
+        ).delete()
+        if not deleted:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class MeView(APIView):
@@ -116,7 +205,7 @@ class MeView(APIView):
 
 
 class APIKeyListCreateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdmin]
 
     def get(self, request):
         keys = APIKey.objects.filter(org=request.user.org).select_related("user")
@@ -135,7 +224,7 @@ class APIKeyListCreateView(APIView):
 
 
 class APIKeyRevokeView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdmin]
 
     def delete(self, request, pk):
         try:

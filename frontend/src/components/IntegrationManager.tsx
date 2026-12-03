@@ -2,6 +2,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { fetchWithAuth } from '../utils/api';
 
 interface Integration {
@@ -21,10 +22,6 @@ export default function IntegrationsManager() {
   // Generic state for dynamic config inputs
   const [config, setConfig] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    loadIntegrations();
-  }, []);
-
   const loadIntegrations = async () => {
     try {
       const res = await fetchWithAuth('/integrations/');
@@ -37,6 +34,11 @@ export default function IntegrationsManager() {
     }
   };
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
+    loadIntegrations();
+  }, []);
+
   const handleInputChange = (key: string, value: string) => {
     setConfig(prev => ({ ...prev, [key]: value }));
   };
@@ -46,7 +48,7 @@ export default function IntegrationsManager() {
     setIsLoading(true);
 
     // Format specific payload requirements before sending
-    let finalConfig: any = { ...config };
+    const finalConfig: Record<string, string | string[]> = { ...config };
     if (source === 'github' && config.repositories) {
       // GitHub expects an array of repos, so we split the comma-separated string
       finalConfig.repositories = config.repositories.split(',').map(r => r.trim());
@@ -68,7 +70,7 @@ export default function IntegrationsManager() {
         const err = await res.json();
         alert('Error connecting integration: ' + JSON.stringify(err));
       }
-    } catch (err) {
+    } catch {
       alert('Network error connecting integration.');
     } finally {
       setIsLoading(false);
@@ -90,7 +92,7 @@ export default function IntegrationsManager() {
       } else {
         alert('Failed to trigger sync.');
       }
-    } catch (err) {
+    } catch {
       alert('Network error while syncing.');
     } finally {
       setSyncingId(null);
@@ -110,7 +112,12 @@ export default function IntegrationsManager() {
             <path strokeLinecap="round" strokeLinejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" />
           </svg>
         </div>
-        <h2 className="text-xl font-bold text-white tracking-tight">Integrations Hub</h2>
+        <div>
+          <h2 className="text-xl font-bold text-white tracking-tight">Integrations Hub</h2>
+          <p className="text-xs text-gray-400 mt-1">
+            Old API-key links. Use <Link href="/connectors" className="text-rose-400 hover:text-rose-300 underline">Connectors</Link> for new ones.
+          </p>
+        </div>
       </div>
       
       {/* List Existing Integrations */}
@@ -157,7 +164,7 @@ export default function IntegrationsManager() {
 
       {/* Connect New Integration Form */}
       <div>
-        <h3 className="text-xs font-mono text-rose-500 uppercase tracking-widest mb-4">// Add New Data Source</h3>
+        <h3 className="text-xs font-mono text-rose-500 uppercase tracking-widest mb-4">{'// Add New Data Source'}</h3>
         
         <form onSubmit={handleConnect} className="space-y-4">
           <div>

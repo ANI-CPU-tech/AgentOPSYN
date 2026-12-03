@@ -21,10 +21,6 @@ db.sqlite3
 staticfiles/
 media/
 
-# 🧾 Migrations (optional — see note below)
-**/migrations/*
-!**/migrations/__init__.py
-
 # 🐳 Docker
 *.pid
 *.log

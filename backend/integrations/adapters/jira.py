@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+
 from .base import BaseAdapter
 
 
@@ -14,7 +16,7 @@ class JiraAdapter(BaseAdapter):
             "title": f"[{issue.get('key')}] {fields.get('summary', '')}",
             "body": fields.get("description", "") or "",
             "actor": actor,
-            "url": f"https://your-domain.atlassian.net/browse/{issue.get('key', '')}",
+            "url": self._issue_url(issue),
             "timestamp": payload.get("timestamp"),
             "metadata": {
                 "issue_key": issue.get("key"),
@@ -23,6 +25,13 @@ class JiraAdapter(BaseAdapter):
                 "issue_type": fields.get("issuetype", {}).get("name"),
             },
         }
+
+    @staticmethod
+    def _issue_url(issue: dict) -> str:
+        parts = urlsplit(issue.get("self") or "")
+        if not (parts.scheme and parts.netloc and issue.get("key")):
+            return ""
+        return f"{parts.scheme}://{parts.netloc}/browse/{issue['key']}"
 
     def get_idempotency_key(self, payload: dict, headers: dict) -> str:
         event = payload.get("webhookEvent", "unknown")

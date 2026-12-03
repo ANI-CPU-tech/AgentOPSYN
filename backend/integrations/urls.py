@@ -2,7 +2,23 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    # Webhook receivers — one URL handles all 5 sources
+    # Signed webhooks: one address per organization and provider
+    path(
+        "webhooks/in/<uuid:pk>/",
+        views.SignedWebhookView.as_view(),
+        name="signed-webhook",
+    ),
+    path(
+        "webhook-endpoints/",
+        views.WebhookEndpointView.as_view(),
+        name="webhook-endpoint-list",
+    ),
+    path(
+        "webhook-endpoints/<uuid:pk>/",
+        views.WebhookEndpointDetailView.as_view(),
+        name="webhook-endpoint-detail",
+    ),
+    # Old API-key webhook receiver
     path(
         "webhooks/<str:source>/",
         views.WebhookReceiverView.as_view(),

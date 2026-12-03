@@ -1,3 +1,5 @@
+import threading
+
 from celery import shared_task
 from celery.utils.log import get_task_logger
 from sentence_transformers import SentenceTransformer
@@ -9,13 +11,15 @@ logger = get_task_logger(__name__)
 
 # Load model once at module level — reused across all Celery tasks in this worker
 _model = None
+_model_lock = threading.Lock()
 
 
 def get_model() -> SentenceTransformer:
     global _model
-    if _model is None:
-        logger.info("Loading Sentence Transformers model (first time)...")
-        _model = SentenceTransformer("all-mpnet-base-v2")  # 768-dim vectors
+    with _model_lock:
+        if _model is None:
+            logger.info("Loading Sentence Transformers model (first time)...")
+            _model = SentenceTransformer("all-mpnet-base-v2")  # 768-dim vectors
     return _model
 
 

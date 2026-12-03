@@ -1,0 +1,141 @@
+"""Talks to MCP servers. No permission checks here: callers use service.py."""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import anyio
+from asgiref.sync import async_to_sync
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.types import Implementation
+
+from .errors import GatewayError, NeedsSignIn, ServerUnavailable
+from .net import GuardedTransport, make_client
+
+CALL_TIMEOUT_SECONDS = 30
+MAX_TOOLS = 500
+MAX_PAGES = 20
+MAX_RESULT_CHARS = 100_000
+
+
+@dataclass
+class ToolInfo:
+    name: str
+    title: str
+    description: str
+    input_schema: dict
+    output_schema: Any
+    annotations: dict
+
+
+@dataclass
+class ToolResult:
+    is_error: bool
+    content: list = field(default_factory=list)
+    structured: Any = None
+    truncated: bool = False
+
+
+def _tool_info(tool) -> ToolInfo:
+    hints = tool.annotations
+    return ToolInfo(
+        name=tool.name,
+        title=tool.title or "",
+        description=tool.description or "",
+        input_schema=tool.input_schema or {},
+        output_schema=tool.output_schema,
+        annotations=hints.model_dump(exclude_none=True) if hints else {},
+    )
+
+
+async def _list_all(client) -> list[ToolInfo]:
+    tools, cursor = [], None
+    for _ in range(MAX_PAGES):
+        page = await client.list_tools(cursor=cursor)
+        tools += [_tool_info(t) for t in page.tools]
+        cursor = page.next_cursor
+        if len(tools) > MAX_TOOLS:
+            break
+        if not cursor:
+            return tools
+    raise GatewayError("This server offers too many tools.", code="too_many_tools")
+
+
+def _limit_result(result) -> ToolResult:
+    """Keep text only, up to a size limit. The text is untrusted."""
+    out = ToolResult(is_error=bool(result.is_error))
+    left = MAX_RESULT_CHARS
+    for block in result.content or []:
+        if block.type == "text":
+            text = block.text[:left]
+            out.truncated = out.truncated or len(block.text) > left
+            left -= len(text)
+            out.content.append({"type": "text", "text": text})
+        else:
+            out.content.append({"type": block.type, "text": "[not shown]"})
+        if len(out.content) >= 100:
+            out.truncated = True
+            break
+    structured = result.structured_content
+    if structured is not None:
+        if len(str(structured)) <= MAX_RESULT_CHARS:
+            out.structured = structured
+        else:
+            out.truncated = True
+    return out
+
+
+def _leaf_errors(exc):
+    if isinstance(exc, BaseExceptionGroup):
+        for inner in exc.exceptions:
+            yield from _leaf_errors(inner)
+    else:
+        yield exc
+
+
+async def _session(url, token, work):
+    transport = GuardedTransport()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        with anyio.fail_after(CALL_TIMEOUT_SECONDS):
+            async with make_client(transport, headers) as http:
+                stream = streamable_http_client(
+                    url, http_client=http, max_sse_event_size=4_000_000
+                )
+                async with Client(
+                    stream,
+                    client_info=Implementation(name="AgentOPSYN", version="1.0"),
+                    read_timeout_seconds=CALL_TIMEOUT_SECONDS,
+                    cache=None,
+                ) as client:
+                    return await work(client)
+    except Exception as exc:
+        # Our own errors and user cancellation pass through unchanged.
+        for leaf in _leaf_errors(exc):
+            if isinstance(leaf, GatewayError):
+                raise leaf from None
+        if transport.last_auth_error == 401:
+            raise NeedsSignIn("Sign in to this server again.") from None
+        if transport.last_auth_error == 403:
+            raise ServerUnavailable(
+                "The server refused this request. Your account may lack permission.",
+                code="forbidden_by_server",
+            ) from None
+        if any(isinstance(leaf, TimeoutError) for leaf in _leaf_errors(exc)):
+            raise ServerUnavailable("The server took too long to answer.") from None
+        raise ServerUnavailable("The server could not complete the request.") from exc
+
+
+def list_tools(url, token) -> list[ToolInfo]:
+    return async_to_sync(_session)(url, token, _list_all)
+
+
+def call_tool(url, token, name, arguments, check_tool) -> ToolResult:
+    """`check_tool(ToolInfo | None)` runs on the live tool just before the call."""
+
+    async def work(client):
+        live = next((t for t in await _list_all(client) if t.name == name), None)
+        check_tool(live)
+        return _limit_result(await client.call_tool(name, arguments))
+
+    return async_to_sync(_session)(url, token, work)

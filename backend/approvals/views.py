@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -5,6 +6,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 
 from accounts.permissions import IsAdmin, IsAdminOrEngineer
+from agent import runner
 from .models import AgentAction, AuditLog
 from .serializers import AgentActionSerializer, AuditLogSerializer
 from .safety import classify_risk
@@ -26,6 +28,16 @@ def _write_audit_log(action, actor, event, detail=""):
             "payload": action.payload,
             "retry_count": action.retry_count,
         },
+    )
+
+
+def _not_yet(action):
+    """Changes proposed by the AI cannot run or be edited before Stage 3."""
+    if action.action_type != "mcp_tool":
+        return None
+    return Response(
+        {"detail": "Running suggested changes is not built yet. You can reject it."},
+        status=status.HTTP_409_CONFLICT,
     )
 
 
@@ -59,6 +71,9 @@ class ActionDetailView(APIView):
         action = self._get_action(pk, request.user.org)
         if not action:
             return Response(status=status.HTTP_404_NOT_FOUND)
+
+        if (blocked := _not_yet(action)) is not None:
+            return blocked
 
         if action.status != "pending":
             return Response(
@@ -97,6 +112,9 @@ class ApproveActionView(APIView):
                 {"detail": f"Action is already {action.status}."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        if (blocked := _not_yet(action)) is not None:
+            return blocked
 
         # Mark approved
         action.status = "approved"
@@ -144,11 +162,24 @@ class RejectActionView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        reason = request.data.get("reason", "No reason provided.")
-        action.status = "rejected"
-        action.rejection_reason = reason
-        action.save(update_fields=["status", "rejection_reason"])
-        _write_audit_log(action, request.user, "rejected", reason)
+        reason = str(request.data.get("reason") or "No reason provided.")[:2000]
+        with transaction.atomic():
+            # Only one person's decision counts.
+            changed = AgentAction.objects.filter(pk=action.pk, status="pending").update(
+                status="rejected", rejection_reason=reason
+            )
+            if not changed:
+                return Response(
+                    {"detail": "Someone already decided on this action."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            action.refresh_from_db()
+            _write_audit_log(action, request.user, "rejected", reason)
+        if (
+            action.run_id
+            and not action.run.actions.filter(status="pending").exists()
+        ):
+            runner.enqueue(action.run_id)
 
         return Response({"status": "rejected", "reason": reason})
 

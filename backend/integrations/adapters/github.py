@@ -14,7 +14,7 @@ class GitHubAdapter(BaseAdapter):
         elif event_type == "pull_request":
             pr = payload.get("pull_request", {})
             title = f"PR #{pr.get('number')}: {pr.get('title')}"
-            body = pr.get("body", "")
+            body = pr.get("body") or ""
             url = pr.get("html_url", "")
         else:
             title = f"GitHub {event_type}"
@@ -36,6 +36,10 @@ class GitHubAdapter(BaseAdapter):
         }
 
     def get_idempotency_key(self, payload, headers):
+        delivery = headers.get("X-GitHub-Delivery")
+        if delivery:
+            return f"github:{delivery}"
+
         commits = payload.get("commits", [])
         repo = payload.get("repository", {}).get("full_name", "")
 

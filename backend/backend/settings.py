@@ -14,7 +14,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 import os
 from datetime import timedelta
+from decimal import Decimal
+import sys
 from celery.schedules import crontab
+from django.core.exceptions import ImproperlyConfigured
 
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -27,19 +30,51 @@ load_dotenv(BASE_DIR / ".env")
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY:
+    raise ImproperlyConfigured("SECRET_KEY is not set. See backend/.env.example.")
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DEBUG", "False") == "True"
 
-ALLOWED_HOSTS = []
+TESTING = "test" in sys.argv
+
+
+def env_list(name: str, default: str = "") -> list[str]:
+    return [v.strip() for v in os.getenv(name, default).split(",") if v.strip()]
+
+
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS")
+
+# Public addresses. MCP sign-in sends people back to FRONTEND_URL.
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
+
+if not DEBUG:
+    if not ALLOWED_HOSTS:
+        raise ImproperlyConfigured("ALLOWED_HOSTS must be set when DEBUG is False.")
+    if not (FRONTEND_URL.startswith("https://") and BACKEND_URL.startswith("https://")):
+        raise ImproperlyConfigured("FRONTEND_URL and BACKEND_URL must use https.")
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    SECURE_HSTS_SECONDS = 31536000
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
+REFRESH_COOKIE_NAME = "opsyn_refresh"
+REFRESH_COOKIE_PATH = "/api/auth/"
 
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 ]
-env_origins = os.getenv("CORS_ALLOWED_ORIGINS", "")
-if env_origins:
-    CORS_ALLOWED_ORIGINS.extend(env_origins.split(","))
+if not DEBUG:
+    CORS_ALLOWED_ORIGINS = []
+for origin in [FRONTEND_URL, *env_list("CORS_ALLOWED_ORIGINS")]:
+    if origin not in CORS_ALLOWED_ORIGINS:
+        CORS_ALLOWED_ORIGINS.append(origin)
+
+if not DEBUG and not all(o.startswith("https://") for o in CORS_ALLOWED_ORIGINS):
+    raise ImproperlyConfigured("CORS_ALLOWED_ORIGINS must use https when DEBUG is False.")
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -76,6 +111,7 @@ INSTALLED_APPS = [
     "integrations",
     "knowledge",
     "runbooks",
+    "gateway",
 ]
 
 MIDDLEWARE = [
@@ -111,6 +147,18 @@ REST_FRAMEWORK = {
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
+    "DEFAULT_THROTTLE_RATES": {
+        "login": "20/min",
+        "login_email": "10/min",
+        "register": "20/hour",
+        "refresh": "120/min",
+        "chat": "20/min",
+        "mcp": "60/min",
+        "mcp_connect": "20/min",
+        "webhook": "300/min",
+    },
+    # Number of trusted proxies in front of the app. Needed for correct IP limits.
+    "NUM_PROXIES": int(os.getenv("NUM_PROXIES", "0")),
 }
 
 WSGI_APPLICATION = "backend.wsgi.application"
@@ -118,9 +166,11 @@ WSGI_APPLICATION = "backend.wsgi.application"
 CACHES = {
     "default": {
         "BACKEND": "django_redis.cache.RedisCache",
-        "LOCATION": "redis://redis:6379/1",
+        "LOCATION": os.getenv("REDIS_CACHE_URL", "redis://redis:6379/1"),
     }
 }
+if TESTING:
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
@@ -136,15 +186,46 @@ DATABASES = {
     }
 }
 
+OPA_URL = os.getenv("OPA_URL", "http://opa:8181").rstrip("/")
+# Local test servers that may skip the https and private-address rules.
+# Ignored in production.
+DEBUG_MCP_HOSTS = env_list("DEBUG_MCP_HOSTS") if DEBUG else []
+
 FERNET_KEY = os.getenv("FERNET_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+
+# AI model, called through LiteLLM. "groq/..." uses GROQ_API_KEY.
+AI_MODEL = os.getenv("AI_MODEL", "groq/openai/gpt-oss-20b")
+AI_API_KEY = os.getenv("AI_API_KEY") or GROQ_API_KEY
+AI_API_BASE = os.getenv("AI_API_BASE") or None
+# Groq's free plan allows 8,000 tokens per minute, so one request must stay small.
+AI_MAX_PROMPT_CHARS = int(os.getenv("AI_MAX_PROMPT_CHARS", "16000"))
+AI_REQUEST_TIMEOUT_SECONDS = int(os.getenv("AI_REQUEST_TIMEOUT_SECONDS", "45"))
+AI_RUN_MAX_SECONDS = int(os.getenv("AI_RUN_MAX_SECONDS", "240"))
+AI_RUN_MAX_TOKENS = int(os.getenv("AI_RUN_MAX_TOKENS", "40000"))
+AI_RUN_MAX_COST_USD = Decimal(os.getenv("AI_RUN_MAX_COST_USD", "0.05"))
+AI_RUN_MAX_TOOL_CALLS = int(os.getenv("AI_RUN_MAX_TOOL_CALLS", "8"))
+AI_ORG_DAILY_MAX_TOKENS = int(os.getenv("AI_ORG_DAILY_MAX_TOKENS", "200000"))
+AI_ORG_DAILY_MAX_COST_USD = Decimal(os.getenv("AI_ORG_DAILY_MAX_COST_USD", "1"))
+AI_USER_MAX_ACTIVE_RUNS = int(os.getenv("AI_USER_MAX_ACTIVE_RUNS", "2"))
+AI_ORG_MAX_ALERT_RUNS_PER_HOUR = int(os.getenv("AI_ORG_MAX_ALERT_RUNS_PER_HOUR", "10"))
 
 CELERY_BEAT_SCHEDULE = {
     "sync-github-history-every-6-hours": {
         "task": "integrations.tasks.sync_all_github_repos",
         "schedule": crontab(minute=0, hour="*/6"),  # Runs every 6 hours
     },
+    "clean-old-sign-ins": {
+        "task": "gateway.tasks.clean_old_sign_ins",
+        "schedule": crontab(minute=15),
+    },
+    "restart-stuck-runs": {
+        "task": "agent.tasks.restart_stuck_runs",
+        "schedule": crontab(),
+    },
 }
+# AI runs wait on other services, so they get their own worker.
+CELERY_TASK_ROUTES = {"agent.tasks.run_agent": {"queue": "agent"}}
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
@@ -165,14 +246,14 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
 }
 
-CELERY_BROKER_URL = "redis://redis:6379/0"
-CELERY_RESULT_BACKEND = "redis://redis:6379/0"
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://redis:6379/0")
+CELERY_RESULT_BACKEND = CELERY_BROKER_URL
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/

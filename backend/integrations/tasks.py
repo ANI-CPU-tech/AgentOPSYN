@@ -4,7 +4,7 @@ from celery import shared_task
 from celery.utils.log import get_task_logger
 from django.conf import settings
 import requests
-from .crypto import decrypt_credential
+from .crypto import decrypt_credential, encrypt_credential
 from .adapters.notion import NotionAdapter
 from knowledge.tasks import chunk_and_embed
 from .models import Integration, Event
@@ -103,7 +103,7 @@ def scrape_github_history(
 
     url = f"https://api.github.com/repos/{repo_full_name}/commits?per_page={limit}"
 
-    response = requests.get(url, headers=headers)
+    response = requests.get(url, headers=headers, timeout=15)
     if response.status_code != 200:
         logger.error(f"GitHub API failed: {response.text}")
         return
@@ -124,7 +124,9 @@ def scrape_github_history(
 
         # Check if we already ingested this commit
         idempotency_key = f"github_api_commit:{sha}"
-        if Event.objects.filter(idempotency_key=idempotency_key).exists():
+        if Event.objects.filter(
+            org=org, idempotency_key=idempotency_key
+        ).exists():
             continue
 
         normalized = {
@@ -191,7 +193,6 @@ def sync_all_github_repos():
 def sync_notion_pages(self, integration_id: str, org_id: str):
     from integrations.models import Integration, Event
     from accounts.models import Organization
-    from .crypto import decrypt_credential
     from knowledge.tasks import chunk_and_embed
     import requests
     from django.utils import timezone
@@ -204,13 +205,12 @@ def sync_notion_pages(self, integration_id: str, org_id: str):
         org = Organization.objects.get(id=org_id)
         db_token = integration.config.get("token", "")
 
-        # 🚀 THE SMART BYPASS: Check if it's already plain text!
-        if db_token.startswith("ntn_") or db_token.startswith("secret_"):
-            logger.info("Token is plain text. Bypassing decryption.")
+        real_token = decrypt_credential(db_token)
+        if not real_token and db_token.startswith(("ntn_", "secret_")):
+            # Saved unencrypted by an older version. Encrypt it now.
             real_token = db_token
-        else:
-            logger.info("Token appears encrypted. Attempting decryption...")
-            real_token = decrypt_credential(db_token)
+            integration.config["token"] = encrypt_credential(db_token)
+            integration.save(update_fields=["config"])
 
         if not real_token:
             logger.error(f"Failed to resolve a valid Notion token for org {org_id}.")
@@ -227,7 +227,9 @@ def sync_notion_pages(self, integration_id: str, org_id: str):
         search_url = "https://api.notion.com/v1/search"
         payload = {"filter": {"value": "page", "property": "object"}}
 
-        response = requests.post(search_url, json=payload, headers=headers)
+        response = requests.post(
+            search_url, json=payload, headers=headers, timeout=15
+        )
 
         if response.status_code != 200:
             logger.error(f"Notion API Error: {response.status_code} {response.text}")
@@ -261,7 +263,9 @@ def sync_notion_pages(self, integration_id: str, org_id: str):
             # Create an idempotency key using the last edited time
             # This ensures we only re-embed if the page has actually changed
             idempotency_key = f"notion_page:{page_id}:{last_edited_time}"
-            if Event.objects.filter(idempotency_key=idempotency_key).exists():
+            if Event.objects.filter(
+            org=org, idempotency_key=idempotency_key
+        ).exists():
                 continue
 
             normalized = {
@@ -308,7 +312,7 @@ def get_notion_page_text(page_id: str, headers: dict) -> str:
     import requests
 
     url = f"https://api.notion.com/v1/blocks/{page_id}/children"
-    response = requests.get(url, headers=headers)
+    response = requests.get(url, headers=headers, timeout=15)
 
     if response.status_code != 200:
         return ""

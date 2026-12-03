@@ -1,6 +1,6 @@
 # Security
 
-**These are target rules. Today's code does not meet all of them.** See `KNOWN_ISSUES.md`.
+**These are the rules. Not all are built yet.** Open gaps are in `KNOWN_ISSUES.md`. Running approved actions comes in Stage 3.
 
 ## What to protect
 
@@ -21,7 +21,14 @@ Tokens, company data, outside systems, approval records, and the AI's instructio
 | Audit record is changed | App cannot edit; linked hashes detect changes |
 | AI runs too long | Time, call, and cost limits |
 
-## Proposed risk tiers (Q7)
+## Login session
+
+- The login token lives in page memory for 15 minutes.
+- The renewal token is in an HttpOnly, SameSite=Strict cookie. It works once, then is replaced.
+- Renewal and logout need the `X-Requested-With` header, so other websites cannot call them.
+- People join an organization with a one-use invite code that expires after 7 days.
+
+## Risk tiers (D11)
 
 | Tier | Meaning | Example | Default |
 |---|---|---|---|
@@ -36,10 +43,18 @@ Unknown tools are tier 3. If the policy service is down, block the call. A serve
 
 No guard catches every attack. The main protection is that the AI **cannot** give itself access.
 
-- Investigation can call only tier 0 tools.
+- Investigation can call only tier 0 tools. The tool list, the gateway, and the OPA policy each check this.
+- Outside text sits inside random tags and never in the system message.
+- AI-written tool inputs are at most 4,000 bytes, which limits what hostile text could carry out.
+- Answers are shown as plain text, so they cannot load images or run code.
+- **Still possible:** hostile text could make the AI send data it read from one read-only tool into a search on another. Allow only servers you trust; every call is in Activity.
 - Tool text cannot change rules or approvals.
 - Approval screens show exact inputs, not only an AI summary.
 - Tests include hostile documents, alerts, tool results, and tool descriptions.
+
+## Data sent to the AI model
+
+The question, parts of tool results, and saved knowledge go to Groq (D6). Do not allow tools that read data Groq must not see. A local model comes later.
 
 ## Secrets
 

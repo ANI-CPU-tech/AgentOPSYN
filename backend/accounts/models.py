@@ -1,6 +1,7 @@
 from enum import unique
 from django.db import models
 import uuid
+from django.utils import timezone
 from django.contrib.auth.models import (
     AbstractBaseUser,
     BaseUserManager,
@@ -10,7 +11,7 @@ from django.contrib.auth.models import (
 
 class Organization(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    name = models.CharField(max_length=25)
+    name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=100, unique=True)
     plan = models.CharField(
         max_length=20,
@@ -27,7 +28,7 @@ class UserManager(BaseUserManager):
     def create_user(self, email, password, org, role="engineer", **extra_fields):
         if not email:
             raise ValueError("Email is Required")
-        email = self.normalize_email(email)
+        email = email.strip().lower()
         user = self.model(email=email, org=org, role=role, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
@@ -109,3 +110,27 @@ class Team(models.Model):
 
     def __str__(self):
         return f"{self.name} → {self.repo_full_name}"
+
+
+class Invite(models.Model):
+    """One-use code that lets one person join an organization."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    org = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="invites"
+    )
+    role = models.CharField(max_length=20, choices=User.ROLE_CHOICES, default="engineer")
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="created_invites"
+    )
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def is_usable(self):
+        return self.used_at is None and self.expires_at > timezone.now()
+
+    def __str__(self):
+        return f"{self.org_id} {self.role}"

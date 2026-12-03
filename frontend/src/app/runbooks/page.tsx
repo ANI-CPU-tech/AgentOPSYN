@@ -1,9 +1,8 @@
-
 "use client";
 
 import { useState, useEffect } from "react";
-import axios from "axios";
 import Link from "next/link";
+import { api } from "@/utils/api";
 
 interface Runbook {
   id: string;
@@ -17,41 +16,10 @@ export default function RunbooksPage() {
   const [runbooks, setRunbooks] = useState<Runbook[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // 🚀 The Sniffer: Ensures we get the token regardless of the key name
-  const getAuthToken = () => {
-    if (typeof window === "undefined") return null;
-    
-    // Check common keys
-    let token = localStorage.getItem("access") || localStorage.getItem("token") || sessionStorage.getItem("access");
-
-    // Fallback: Scan for anything starting with 'eyJ' (JWT signature)
-    if (!token) {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        const value = localStorage.getItem(key || "");
-        if (value && value.startsWith("eyJ")) {
-          token = value;
-          break;
-        }
-      }
-    }
-    return token ? token.replace(/^["']|["']$/g, "") : null;
-  };
-
   useEffect(() => {
     const fetchRunbooks = async () => {
       try {
-        const token = getAuthToken();
-        if (!token) {
-          console.warn("No authentication token found.");
-          setLoading(false);
-          return;
-        }
-
-        const res = await axios.get("http://localhost:8000/api/runbooks/", {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        setRunbooks(res.data);
+        setRunbooks(await api<Runbook[]>('/runbooks/'));
       } catch (err) {
         console.error("Failed to fetch runbooks:", err);
       } finally {
@@ -70,7 +38,7 @@ export default function RunbooksPage() {
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-12 gap-4">
           <div>
             <div className="text-xs font-mono text-rose-500 mb-2 uppercase tracking-widest">
-              // Knowledge Base
+              {'// Knowledge Base'}
             </div>
             <h1 className="text-4xl font-bold text-white tracking-tight">
               Runbook Registry

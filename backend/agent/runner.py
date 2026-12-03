@@ -1,0 +1,204 @@
+"""Starts, runs, and resumes AI runs. One worker per run at a time."""
+
+import logging
+import os
+from contextlib import contextmanager
+from datetime import timedelta
+
+# Saved progress may hold only plain data, never Python objects.
+os.environ.setdefault("LANGGRAPH_STRICT_MSGPACK", "true")
+
+from django.conf import settings  # noqa: E402
+from django.db import connection, transaction  # noqa: E402
+from django.utils import timezone  # noqa: E402
+
+from .llm import AgentStop, check_org_limits  # noqa: E402
+from .models import AgentRun, QueryLog, RunStep  # noqa: E402
+
+logger = logging.getLogger(__name__)
+
+MAX_ATTEMPTS = 3
+
+
+class TooBusy(Exception):
+    pass
+
+
+def start_question(user, text, source):
+    check_org_limits(user.org_id)
+    with transaction.atomic():
+        # One request at a time per person, so the limit below cannot be raced.
+        type(user).objects.select_for_update().get(pk=user.pk)
+        active = AgentRun.objects.filter(user=user, status__in=AgentRun.ACTIVE).count()
+        if active >= settings.AI_USER_MAX_ACTIVE_RUNS:
+            raise TooBusy("Wait for your earlier questions to finish.")
+        log = QueryLog.objects.create(
+            user=user, org=user.org, query_text=text, source=source
+        )
+        run = AgentRun.objects.create(
+            org=user.org,
+            user=user,
+            trigger="question",
+            query_log=log,
+            input_text=text,
+        )
+    enqueue(run.pk)
+    return run
+
+
+def enqueue(run_id):
+    from .tasks import run_agent
+
+    try:
+        run_agent.delay(str(run_id))
+    except Exception:
+        # The scheduler picks it up later.
+        logger.exception("Could not queue run %s", run_id)
+
+
+@contextmanager
+def _checkpointer():
+    """A separate database connection: progress is saved outside our transactions."""
+    import psycopg
+    from langgraph.checkpoint.postgres import PostgresSaver
+    from psycopg.rows import dict_row
+
+    db = connection.settings_dict
+    with psycopg.connect(
+        dbname=db["NAME"],
+        user=db["USER"],
+        password=db["PASSWORD"],
+        host=db["HOST"],
+        port=db["PORT"],
+        autocommit=True,
+        prepare_threshold=0,
+        row_factory=dict_row,
+    ) as conn:
+        yield PostgresSaver(conn), conn
+
+
+def create_tables():
+    with _checkpointer() as (saver, _):
+        saver.setup()
+
+
+def _lock(conn, run_id) -> bool:
+    # Freed by Postgres itself if this worker dies.
+    row = conn.execute(
+        "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS locked",
+        [f"agent-run:{run_id}"],
+    ).fetchone()
+    return row["locked"]
+
+
+def execute(run_id):
+    """Runs until finished or waiting for a person. Safe to call twice."""
+    from langgraph.types import Command
+
+    from .graph import build
+
+    with _checkpointer() as (saver, conn):
+        if not _lock(conn, run_id):
+            return
+        run = AgentRun.objects.filter(pk=run_id).first()
+        if run is None or run.status in AgentRun.FINAL:
+            return
+        graph = build(saver)
+        config = {"configurable": {"thread_id": str(run.pk)}, "recursion_limit": 30}
+        saved = graph.get_state(config)
+        paused = any(task.interrupts for task in saved.tasks)
+        if run.cancel_requested:
+            return _finish(saver, run, "cancelled")
+        if paused and run.actions.filter(status="pending").exists():
+            AgentRun.objects.filter(pk=run.pk).update(status="waiting_approval")
+            return
+        if not paused and run.attempts >= MAX_ATTEMPTS:
+            return _finish(saver, run, "failed", "This kept stopping, so it was ended.")
+        AgentRun.objects.filter(pk=run.pk).update(
+            status="running",
+            attempts=run.attempts + (0 if paused else 1),
+            # The time limit is per attempt.
+            started_at=run.started_at if paused else timezone.now(),
+            updated_at=timezone.now(),
+        )
+        if paused:
+            work = Command(resume=True)
+        elif saved.next:
+            work = None  # Continue after a restart.
+        else:
+            # A finished graph has values but no next step.
+            work = None if saved.values else {"run_id": str(run.pk)}
+        try:
+            if work is not None or saved.next:
+                graph.invoke(work, config, durability="sync")
+        except AgentStop as exc:
+            run.refresh_from_db()
+            if run.cancel_requested:
+                return _finish(saver, run, "cancelled")
+            return _finish(saver, run, "failed", str(exc))
+        except Exception:
+            logger.exception("Run %s failed", run.pk)
+            return _finish(saver, run, "failed", "Something went wrong. Try again.")
+        run.refresh_from_db()
+        if graph.get_state(config).next:
+            status = "cancelled" if run.cancel_requested else "waiting_approval"
+            if status == "waiting_approval":
+                AgentRun.objects.filter(pk=run.pk).update(status=status)
+                _save_log(run)
+                return
+            return _finish(saver, run, status)
+        _finish(saver, run, "done")
+
+
+def _save_log(run):
+    if run.query_log_id:
+        QueryLog.objects.filter(pk=run.query_log_id).update(
+            response_text=run.answer, sources=run.sources
+        )
+
+
+def _finish(saver, run, status, error=""):
+    run.refresh_from_db()
+    with transaction.atomic():
+        AgentRun.objects.filter(pk=run.pk).update(
+            status=status,
+            error=error,
+            finished_at=timezone.now(),
+            updated_at=timezone.now(),
+        )
+        if status != "done":
+            run.actions.filter(status="pending").update(
+                status="rejected", rejection_reason="The run ended."
+            )
+        _save_log(run)
+    # Saved progress holds tool results; it is not needed any more.
+    saver.delete_thread(str(run.pk))
+
+
+def cancel(run) -> bool:
+    """True if the run was stopped or will stop soon."""
+    now = timezone.now()
+    if AgentRun.objects.filter(pk=run.pk, status="queued", attempts=0).update(
+        status="cancelled", cancel_requested=True, finished_at=now, updated_at=now
+    ):
+        return True
+    return bool(
+        AgentRun.objects.filter(pk=run.pk, status__in=AgentRun.ACTIVE).update(
+            cancel_requested=True
+        )
+    )
+
+
+def restart_stuck():
+    """Re-queue runs whose worker died or whose queue message was lost."""
+    old = timezone.now() - timedelta(minutes=3)
+    stuck = AgentRun.objects.filter(status__in=AgentRun.ACTIVE, updated_at__lt=old)
+    for pk in stuck.values_list("pk", flat=True)[:100]:
+        # Do not add it to the queue again until it has had time to run.
+        AgentRun.objects.filter(pk=pk).update(updated_at=timezone.now())
+        enqueue(pk)
+    # A person can reject while the worker still holds the run.
+    waiting = AgentRun.objects.filter(status="waiting_approval")
+    for pk in waiting.exclude(actions__status="pending").values_list("pk", flat=True)[:100]:
+        enqueue(pk)
+    RunStep.objects.filter(created_at__lt=timezone.now() - timedelta(days=30)).delete()

@@ -1,7 +1,7 @@
 import hashlib
 from celery import shared_task
 from celery.utils.log import get_task_logger
-from .ollama_builder import build_runbook_prompt_from_query, generate_runbook_content
+from .builder import build_runbook_prompt_from_query, generate_runbook_content
 from .duplicate_detector import find_duplicate
 
 logger = get_task_logger(__name__)
@@ -24,10 +24,10 @@ def generate_runbook(self, query_log_id: str):
         existing_runbook = Runbook.objects.filter(query_log=query_log).first()
         prompt = build_runbook_prompt_from_query(query_log)
         # Generate runbook content via Llama 3
-        content = generate_runbook_content(prompt)
+        content = generate_runbook_content(org.id, prompt)
 
         if not content:
-            logger.error(f"Empty runbook generated for incident {incident_id}")
+            logger.error(f"Empty runbook for query {query_log_id}")
             return
 
         # Compute similarity hash

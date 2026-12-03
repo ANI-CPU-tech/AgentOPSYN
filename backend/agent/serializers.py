@@ -1,9 +1,65 @@
 from rest_framework import serializers
-from .models import QueryLog
+
+from .models import AgentRun, QueryLog
+
+
+class RunActionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    status = serializers.CharField()
+    risk_level = serializers.CharField()
+    server = serializers.CharField(source="payload.server")
+    tool = serializers.CharField(source="payload.tool")
+    risk_tier = serializers.IntegerField(source="payload.risk_tier")
+    arguments = serializers.JSONField(source="payload.arguments")
+
+
+class RunSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AgentRun
+        fields = [
+            "id",
+            "trigger",
+            "status",
+            "input_text",
+            "service",
+            "urgency",
+            "created_at",
+            "finished_at",
+        ]
+        read_only_fields = fields
+
+
+class AgentRunSerializer(serializers.ModelSerializer):
+    steps = serializers.SerializerMethodField()
+    actions = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AgentRun
+        fields = RunSummarySerializer.Meta.fields + [
+            "answer",
+            "grounded",
+            "sources",
+            "notice",
+            "error",
+            "steps",
+            "actions",
+        ]
+        read_only_fields = fields
+
+    def get_steps(self, run):
+        return [{"stage": s.stage, "text": s.text} for s in run.steps.all()]
+
+    def get_actions(self, run):
+        actions = sorted(
+            (a for a in run.actions.all() if a.action_type == "mcp_tool"),
+            key=lambda a: a.position or 0,
+        )
+        return RunActionSerializer(actions, many=True).data
 
 
 class QueryLogSerializer(serializers.ModelSerializer):
     user_email = serializers.EmailField(source="user.email", read_only=True)
+    run = serializers.SerializerMethodField()
 
     class Meta:
         model = QueryLog
@@ -12,10 +68,12 @@ class QueryLogSerializer(serializers.ModelSerializer):
             "user_email",
             "query_text",
             "response_text",
-            "confidence_score",
-            "sources",
-            "gap_detected",
             "source",
             "created_at",
+            "run",
         ]
         read_only_fields = fields
+
+    def get_run(self, log):
+        run = getattr(log, "run", None)  # Older questions have none.
+        return AgentRunSerializer(run).data if run else None

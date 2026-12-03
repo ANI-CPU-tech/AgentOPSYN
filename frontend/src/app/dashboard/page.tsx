@@ -4,22 +4,21 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { fetchWithAuth } from '../../utils/api';
+import { errorText, fetchWithAuth, logout } from '../../utils/api';
 import IntegrationsManager from '../../components/IntegrationManager';
+import InviteForm from '@/components/InviteForm';
 import AgentChat from '@/components/AgentChat';
 
 interface UserProfile {
   id?: string;
   email?: string;
-  org?: string;
-  [key: string]: any; 
+  role?: string;
 }
 
 interface Team {
   id: string;
   name: string;
   repo_full_name: string;
-  [key: string]: any;
 }
 
 export default function DashboardPage() {
@@ -32,11 +31,6 @@ export default function DashboardPage() {
   const [teamName, setTeamName] = useState<string>('');
   const [repoName, setRepoName] = useState<string>('');
   const [joinTeamId, setJoinTeamId] = useState<string>('');
-
-  useEffect(() => {
-    loadUserProfile();
-    loadTeams(); 
-  }, []);
 
   const loadUserProfile = async () => {
     try {
@@ -61,6 +55,12 @@ export default function DashboardPage() {
       console.error("Failed to load teams", e);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
+    loadUserProfile();
+    loadTeams(); 
+  }, []);
 
   const handleJoinTeam = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -102,10 +102,13 @@ export default function DashboardPage() {
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('token');
-    router.push('/login');
+  const handleLogout = async () => {
+    try {
+      await logout();
+      router.push('/login');
+    } catch (err) {
+      alert(errorText(err));
+    }
   };
 
   if (!user) {
@@ -147,6 +150,20 @@ export default function DashboardPage() {
               Runbook Registry
             </button>
           </Link>
+          <Link href="/connectors" className="mt-2 w-full flex items-center gap-3 px-4 py-3 bg-gray-800/50 hover:bg-[#e03a55]/10 text-gray-300 hover:text-rose-400 rounded-lg transition-all text-sm font-medium border border-transparent hover:border-rose-500/30 group">
+            <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 group-hover:scale-110 transition-transform">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 16.875h3.375m0 0h3.375m-3.375 0V13.5m0 3.375v3.375M6 10.5h2.25a2.25 2.25 0 002.25-2.25V6a2.25 2.25 0 00-2.25-2.25H6A2.25 2.25 0 003.75 6v2.25A2.25 2.25 0 006 10.5zm0 9.75h2.25A2.25 2.25 0 0010.5 18v-2.25a2.25 2.25 0 00-2.25-2.25H6a2.25 2.25 0 00-2.25 2.25V18A2.25 2.25 0 006 20.25zm9.75-9.75H18a2.25 2.25 0 002.25-2.25V6A2.25 2.25 0 0018 3.75h-2.25A2.25 2.25 0 0013.5 6v2.25a2.25 2.25 0 002.25 2.25z" />
+            </svg>
+            Connectors
+          </Link>
+          {user.role !== 'viewer' && (
+            <Link href="/alerts" className="mt-2 w-full flex items-center gap-3 px-4 py-3 bg-gray-800/50 hover:bg-[#e03a55]/10 text-gray-300 hover:text-rose-400 rounded-lg transition-all text-sm font-medium border border-transparent hover:border-rose-500/30">
+              <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0" />
+              </svg>
+              Alerts
+            </Link>
+          )}
         </div>
 
         {/* Teams Section */}
@@ -186,6 +203,12 @@ export default function DashboardPage() {
           </form>
         </div>
 
+        {user.role === 'admin' && (
+          <div className="px-4">
+            <InviteForm />
+          </div>
+        )}
+
         {/* Profile / Logout Section (Sticky Bottom) */}
         <div className="mt-auto border-t border-gray-800 p-4 bg-[#1e2030]">
           <button 
@@ -220,14 +243,9 @@ export default function DashboardPage() {
           CENTER COLUMN: AGENT CHAT INTERFACE
       -------------------------------------------------------------------------- */}
       <div className="flex-1 flex flex-col h-screen bg-[#f8f9fa] relative">
-        {/* Top Status Bar matching image */}
-        <div className="absolute top-0 right-0 p-4 flex items-center gap-2 text-xs font-mono text-gray-500 bg-transparent z-10">
-          LLM: llama3.2:3b <span className="w-1.5 h-1.5 bg-green-500 rounded-full ml-1"></span> READY
-        </div>
-        
         {/* Render the Agent Chat component full width of this center column */}
         <div className="flex-1 overflow-hidden">
-          <AgentChat />
+          <AgentChat canDecide={user.role !== 'viewer'} />
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 # Plan
 
-**Status: draft. No MCP code has been written.** The owner must approve the stage order (Q1 in `docs/DECISIONS.md`).
+**Status: Stages 0, 1, and 2 are built and tested locally. Stage 2 waits for owner review.**
 
 Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -9,21 +9,26 @@ Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECT
 - [x] Run the current app in Docker
 - [x] Read the code and list known problems
 - [x] Write project docs
-- [ ] Get answers to open questions
-- [ ] Commit the setup fixes and docs when the owner asks
+- [x] Get answers to open questions (F2 is still open)
+- [x] Commit the setup fixes and docs
+- [x] Owner signs in to GitHub and starts Stage 2
+- [ ] Owner allows GitHub tools and reviews Stage 2
+- [ ] Owner signs in to Atlassian, Notion, and Slack
+- [x] Commit Stages 0 to 2
 
 ## Stage 0: Safe starting point
 
 **Goal:** make later changes repeatable and testable.
 
-- [ ] Confirm whether the database can be wiped (F4)
-- [ ] Commit database migrations; stop ignoring them
-- [ ] Lock Python library versions
-- [ ] Add the first tests and automatic GitHub checks
-- [ ] Fix the security problems marked "Stage 0" in `docs/KNOWN_ISSUES.md`
-- [ ] Use a production web server and separate dev/production settings
-- [ ] Put the website's API address in settings
-- [ ] Set up a login session that renews itself
+- [x] Confirm whether the database can be wiped (F4: no, keep everything)
+- [x] Stop ignoring database migrations (committed)
+- [x] Lock Python library versions
+- [x] Add the first tests
+- [ ] Run the GitHub checks once (`.github/workflows/ci.yml` is written but only on the owner's computer; pushing it needs a GitHub token with the `workflow` scope)
+- [x] Fix the security problems marked "Stage 0" in `docs/KNOWN_ISSUES.md`
+- [x] Use a production web server and separate dev/production settings (backend)
+- [x] Put the website's API address in settings
+- [x] Set up a login session that renews itself
 
 **Done when:** a fresh copy installs with the documented commands and all checks pass.
 
@@ -32,14 +37,15 @@ Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECT
 **Goal:** people connect tools on the website and use them through one safe path.
 **Needs:** Q3, Q4, Q6, Q8, Q10, F1, F3.
 
-- [ ] Add tables for servers, sign-ins, tools, and tool calls
-- [ ] Add MCP connection and sign-in
-- [ ] Add tool allow-list, policy check (OPA), and audit log
-- [ ] Block unsafe addresses and oversized results
-- [ ] Add website pages to add, sign in, test, disable, and remove a server
-- [ ] Connect the chosen providers
-- [ ] Keep alert webhooks and add signature checks
-- [ ] Apply the Q8 answer to old integrations
+- [x] Add tables for servers, sign-ins, tools, and tool calls
+- [x] Add MCP connection and sign-in
+- [x] Add tool allow-list, policy check (OPA), and audit log
+- [x] Block unsafe addresses and oversized results
+- [x] Add website pages to add, sign in, test, disable, and remove a server
+- [x] Add a catalogue of 31 developer connectors
+- [ ] Owner signs in to GitHub (done), Atlassian, Notion, and Slack
+- [x] Keep alert webhooks and add signature checks (no website page for signed addresses yet)
+- [ ] Remove old API-key integrations (Q8; after real sign-ins work)
 
 **Done when:** two people in one organization use separate sign-ins, another organization sees neither, and blocked tools cannot run.
 
@@ -48,12 +54,12 @@ Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECT
 **Goal:** replace the fixed steps with LangGraph.
 **Needs:** Q2, Q7, Q11.
 
-- [ ] Add LiteLLM with time and cost limits
-- [ ] Add Triage, Investigate, Plan, Risk check, and Answer
-- [ ] Save progress so approvals survive a restart
-- [ ] Run long work in the background and stream progress
-- [ ] Allow only read-only calls during investigation
-- [ ] Add prompt-injection tests
+- [x] Add LiteLLM with time and cost limits
+- [x] Add Triage, Investigate, Plan, Risk check, and Answer
+- [x] Save progress so approvals survive a restart
+- [x] Run long work in the background and show live progress (the website asks every 1.5 s)
+- [x] Allow only read-only calls during investigation
+- [x] Add prompt-injection tests
 
 **Done when:** an alert and a question both give a sourced answer, and neither can cause an unapproved change.
 

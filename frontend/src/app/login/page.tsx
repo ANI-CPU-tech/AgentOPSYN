@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { errorText, startSession } from '@/utils/api';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -19,22 +20,10 @@ export default function LoginPage() {
     setIsLoading(true);
 
     try {
-      const res = await fetch('http://localhost:8000/api/auth/login/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        localStorage.setItem('access_token', data.access || data.token); 
-        router.push('/dashboard');
-      } else {
-        setError(JSON.stringify(data));
-      }
+      await startSession('/auth/login/', { email, password });
+      router.push('/dashboard');
     } catch (err) {
-      setError('Network error occurred.');
+      setError(errorText(err));
     } finally {
       setIsLoading(false);
     }
@@ -45,7 +34,7 @@ export default function LoginPage() {
       <div className="w-full max-w-md bg-[#1e2030] rounded-xl shadow-2xl border border-gray-700/50 p-8">
         
         <div className="mb-8 text-center">
-          <div className="text-xs font-mono text-rose-500 mb-2 uppercase tracking-widest">// Authenticate</div>
+          <div className="text-xs font-mono text-rose-500 mb-2 uppercase tracking-widest">{'// Authenticate'}</div>
           <h1 className="text-3xl font-bold text-white tracking-tight">Login to OPSYN</h1>
           <p className="text-gray-400 mt-2 text-sm">Access your agent query interface and runbooks.</p>
         </div>

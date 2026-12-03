@@ -1,3 +1,21 @@
+# Development setup. Ports open only on this computer.
+x-backend: &backend
+  build: ./backend
+  volumes:
+    - ./backend:/app
+    - model_cache:/home/app/.cache/huggingface
+  env_file:
+    - ./backend/.env
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    opa:
+      condition: service_started
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
 services:
   db:
     image: ankane/pgvector:latest
@@ -8,54 +26,68 @@ services:
       POSTGRES_USER: agentopsyn_user
       POSTGRES_PASSWORD: strongpassword123
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentopsyn_user -d agentopsyn_db -h 127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
 
   redis:
     image: redis:7
     container_name: agentopsyn_redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Decides if a tool call may run. Not reachable from outside Docker.
+  opa:
+    image: openpolicyagent/opa:1.23.0
+    container_name: agentopsyn_opa
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "--disable-telemetry", "/policy/gateway.rego"]
+    volumes:
+      - ./backend/policy:/policy:ro
 
   web:
-    build: ./backend
+    <<: *backend
     container_name: agentopsyn_backend
-    volumes:
-      - ./backend:/app
+    command: sh -c "python wait_for_db.py && python manage.py runserver 0.0.0.0:8000"
     ports:
-      - "8000:8000"
-    env_file:
-      - ./backend/.env 
-    depends_on:
-      - db
-      - redis
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - "127.0.0.1:8000:8000"
 
   worker:
-    build: ./backend
+    <<: *backend
     container_name: agentopsyn_worker
     command: celery -A backend worker -l info
-    volumes:
-      - ./backend:/app
-    env_file:
-      - ./backend/.env 
-    depends_on:
-      - db
-      - redis
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+
+  # Runs the AI steps. Threads share one copy of the search model.
+  agent:
+    <<: *backend
+    container_name: agentopsyn_agent
+    command: celery -A backend worker -l info -Q agent -P threads -c 4 -n agent@%h
+
+  scheduler:
+    <<: *backend
+    container_name: agentopsyn_scheduler
+    command: celery -A backend beat -l info -s /tmp/celerybeat-schedule
 
   frontend:
     build: ./frontend
     container_name: agentopsyn_frontend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api
     volumes:
       - ./frontend:/app
       - /app/node_modules
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - web
     stdin_open: true
@@ -63,3 +95,4 @@ services:
 
 volumes:
   postgres_data:
+  model_cache:

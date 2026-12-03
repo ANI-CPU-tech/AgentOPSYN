@@ -28,6 +28,17 @@ class AgentAction(models.Model):
         related_name="actions",
     )
 
+    # Set for changes proposed by the AI steps. The pair stops duplicates when a
+    # step is repeated after a restart.
+    run = models.ForeignKey(
+        "agent.AgentRun",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="actions",
+    )
+    position = models.PositiveSmallIntegerField(null=True, blank=True)
+
     org = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="actions"
     )
@@ -56,6 +67,13 @@ class AgentAction(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "position"], name="unique_action_per_run_position"
+            )
+        ]
+
     def __str__(self):
         return f"[{self.risk_level.upper()}] {self.action_type} — {self.status}"
 
@@ -68,14 +86,14 @@ class AuditLog(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     action = models.ForeignKey(
-        AgentAction, on_delete=models.CASCADE, related_name="audit_logs"
+        AgentAction, on_delete=models.PROTECT, related_name="audit_logs"
     )
     org = models.ForeignKey(
-        Organization, on_delete=models.CASCADE, related_name="audit_logs"
+        Organization, on_delete=models.PROTECT, related_name="audit_logs"
     )
     actor = models.ForeignKey(
         User,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="audit_logs",

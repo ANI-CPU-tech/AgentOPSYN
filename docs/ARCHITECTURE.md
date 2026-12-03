@@ -4,29 +4,43 @@
 
 ```text
 Website -> Django -> Postgres
-             |-> Redis -> Celery worker
-             |-> Groq
-             `-> GitHub / Jira / Notion / Slack
+             |-> Redis -> Celery workers (normal, and "agent" for AI runs)
+             |              `-> LangGraph steps -> LiteLLM -> Groq
+             |-> MCP gateway -> OPA policy -> connected MCP servers
+             `-> GitHub / Jira / Notion / Slack (old API keys, until D12)
 ```
 
-**Question:** website → meaning search → Planner → Executor → Validator → answer or pending action.
+**Question:** website → queue → Triage → Investigate → (Plan → Risk check) → Answer → (wait for a person).
 
-The three AI steps can run up to 3 times. They run inside the web request, so the user waits.
+- Plan runs only for an alert or when the person asks for a change.
+- Investigate calls read-only tools with the asker's own sign-in. Alerts use the admin account chosen on the Connectors page.
+- Progress is saved after each step in Postgres. A restarted worker continues. Saved progress is deleted at the end.
+- One worker per run (a Postgres lock). The scheduler re-queues a run that has been silent for 3 minutes; 3 attempts at most.
+- Code builds the source list and removes citations of sources that do not exist.
+- A suggested change is saved for a person. It cannot run before Stage 3.
 
-**Event:** webhook → duplicate check → database → Celery → text chunks → embeddings.
+| File in `backend/agent/` | Job |
+|---|---|
+| `graph.py` | The steps |
+| `tools.py` | Which tools the AI may see; keeps text small |
+| `llm.py` | The only AI model calls; limits and usage |
+| `runner.py` | Start, run, resume, stop |
+| `alerts.py` | Signed alert to AI run |
+
+**Event:** webhook → duplicate check → (signed Datadog alert: AI run) → database → Celery → text chunks → embeddings.
 
 **Action:** pending → person approves → direct API call → audit record.
 
 | Part | Today |
 |---|---|
 | Backend | Django 6.1.4 and Django REST Framework |
-| Website | Next.js 16.2.4 and React 19.2.4 |
+| Website | Next.js 16.5.0 and React 19.2.4 |
 | Database | Postgres with pgvector 0.5.1 extension |
-| Background work | Celery and Redis; no scheduler running |
+| Background work | Celery, Redis, and a scheduler |
 | AI model | Groq `openai/gpt-oss-20b` |
 | Search model | `all-mpnet-base-v2`, 768 numbers per text |
 
-Versions were seen on 2026-12-02. Most Python versions are not locked.
+Versions were seen on 2026-12-03 and are locked.
 
 ## Target
 
@@ -76,8 +90,6 @@ Triage -> Investigate -> Plan -> Risk check
 | `integrations/views.py`, `handshakes.py`, `tasks.py` | MCP gateway and sign-in | 1 |
 | `IntegrationManager.tsx` | MCP server pages | 1 |
 | Webhooks and adapters | Verified event intake | 1 |
-| `agent/pipeline.py` | LangGraph | 2 |
-| `agent/ollama_client.py` | LiteLLM | 2 |
 | `approvals/safety.py` | OPA policy | 1 and 3 |
 | `approvals/executor.py` | Gateway executor, verify, undo | 3 |
 | `knowledge/retriever.py` | Hybrid search | 4 |

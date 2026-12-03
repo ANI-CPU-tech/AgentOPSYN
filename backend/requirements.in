@@ -1,0 +1,22 @@
+# Direct dependencies. After changing this file, run: ./lock.sh
+Django
+djangorestframework
+djangorestframework-simplejwt
+django-cors-headers
+psycopg[binary]
+python-dotenv
+django-redis
+celery
+redis
+pgvector
+numpy<2
+# Newer releases break with the torch 2.4.1 pinned in the Dockerfile
+sentence-transformers<4
+transformers<5
+requests
+cryptography
+gunicorn
+mcp==2.3.0
+langgraph==1.2.25
+langgraph-checkpoint-postgres==3.2.1
+litellm==1.112.1

@@ -37,7 +37,7 @@ class Event(models.Model):
         ("failed", "Failed"),
     ]
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    idempotency_key = models.CharField(max_length=255, unique=True, db_index=True)
+    idempotency_key = models.CharField(max_length=255, db_index=True)
     source = models.CharField(max_length=20, choices=SOURCE_CHOICES, db_index=True)
     event_type = models.CharField(max_length=100)
     raw_payload = models.JSONField()
@@ -50,5 +50,37 @@ class Event(models.Model):
     )
     ingested_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["org", "idempotency_key"], name="unique_event_per_org"
+            )
+        ]
+
     def __str__(self):
         return f"[{self.source}]{self.event_type}@{self.ingested_at:%Y-%m-%d %H:%M}"
+
+
+class WebhookEndpoint(models.Model):
+    """Address that one provider sends signed events to, for one organization."""
+
+    SOURCE_CHOICES = [
+        ("github", "GitHub"),
+        ("jira", "Jira"),
+        ("slack", "Slack"),
+        ("datadog", "Datadog"),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    org = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="webhook_endpoints"
+    )
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES)
+    secret = models.TextField()  # encrypted
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("org", "source")
+
+    def __str__(self):
+        return f"{self.org_id} {self.source}"

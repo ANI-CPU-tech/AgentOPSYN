@@ -16,6 +16,7 @@ Instead of manually digging through dashboards and logs, you can:
 
 | Read | For |
 |---|---|
+| [Progress](PROGRESS.md) | What is done; continue here |
 | [Plan](PLAN.md) | Work order and progress |
 | [Decisions](docs/DECISIONS.md) | Answers and open questions |
 | [Architecture](docs/ARCHITECTURE.md) | Current and target design |
@@ -31,7 +32,7 @@ Instead of manually digging through dashboards and logs, you can:
 - **Backend:** Django, Celery, Postgres with pgvector, Redis
 - **Website:** Next.js and TypeScript
 - **AI:** Groq
-- **Tools:** API-key integrations; the move to MCP is planned, not built
+- **Tools:** MCP connectors on the website; old API-key integrations will be removed later
 
 ## Start
 
@@ -42,9 +43,18 @@ Follow [Development](docs/DEVELOPMENT.md). Then open:
 
 ---
 
-## Integration Tokens Setup
+## Connect tools (MCP)
 
-These steps are for the current API-key integrations.
+1. Log in as an admin and open **Connectors**.
+2. Choose a tool under **Browse**, or add a custom address.
+3. Press **Sign in**. Tools marked "Needs setup" first need app details from the provider.
+4. Press **Load tools**, read each tool, and allow the safe ones.
+
+---
+
+## Old Integration Tokens Setup
+
+These steps are for the old API-key integrations.
 
 ### GitHub Token
 

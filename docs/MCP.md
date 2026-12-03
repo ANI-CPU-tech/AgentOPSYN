@@ -1,6 +1,6 @@
 # MCP gateway
 
-**Status: proposed design. Nothing here is built.** Facts were checked on 2026-12-02; check again before coding.
+**Status: built in `backend/gateway/`. A real GitHub sign-in worked on 2026-12-03; others are not tested.** Facts were checked on 2026-12-02; check again before relying on them.
 
 ## Current MCP rules
 
@@ -13,7 +13,7 @@ The current spec is [2026-07-28](https://modelcontextprotocol.io/specification/2
 - Sampling, roots, and protocol logging are deprecated. Do not build on them.
 - A server may reply "input required". Our gateway must ask the user or stop safely.
 
-Official Python SDK seen: `mcp` 2.3.0. Its `Client` says it supports both old and new servers; test this with each provider. SDK v2 renamed its `FastMCP` class to `MCPServer`. The separate `fastmcp` package is 4.2.6 (Q9).
+Official Python SDK seen: `mcp` 2.3.0. Its `Client` supports both old and new servers; four real public servers worked. SDK v2 renamed its `FastMCP` class to `MCPServer`. The separate `fastmcp` package is not used (D13).
 
 ## Sign-in choice order
 
@@ -26,7 +26,7 @@ CIMD needs a public HTTPS address, so it does not work with a local-only setup. 
 
 ## Provider facts
 
-We read public sign-in details. **No real sign-in was tested.**
+The full list of 31 is in `backend/gateway/catalog.py`. All 31 answered our gateway's check on 2026-12-02. Only a GitHub sign-in was tested for real. Microsoft Learn, DeepWiki, Context7, and AWS Knowledge need no sign-in; loading their tools worked, and a Microsoft Learn search ran.
 
 | Provider | Address checked | CIMD advertised | DCR advertised | Likely work |
 |---|---|---|---|---|
@@ -34,8 +34,11 @@ We read public sign-in details. **No real sign-in was tested.**
 | Atlassian | `https://mcp.atlassian.com/v1/mcp` | No | Yes | Sign in |
 | Notion | `https://mcp.notion.com/mcp` | Yes | Yes | Sign in |
 | Slack | `https://mcp.slack.com/mcp` | No | No | Create an app |
-| Datadog | `https://mcp.datadoghq.com/api/unstable/mcp-server/mcp` | No | Yes | Sign in; address says "unstable" and region may matter |
-| Grafana | Self-hosted `mcp-grafana` | Not standard MCP sign-in | Not standard MCP sign-in | Q10 |
+| Datadog | `https://mcp.datadoghq.com/v1/mcp` | No | Yes | Sign in; US1 region |
+| Asana | `https://mcp.asana.com/v2/mcp` | No | No | Create an app |
+| PagerDuty | `https://mcp.pagerduty.com/mcp` | Yes | No | Create an app locally; sign in once online |
+| Grafana Cloud | `https://mcp.grafana.com/mcp` | Yes | Yes | Not in the catalogue (D14, Q12) |
+| Grafana | Self-hosted `mcp-grafana` | Not standard MCP sign-in | Not standard MCP sign-in | D14 |
 
 `mcp-grafana` has a per-user mode, but each request must already carry a Grafana login or token. Its refusal does not start a standard sign-in. It also has `--disable-write` for read-only use.
 
@@ -57,7 +60,7 @@ Request
 
 If policy, audit, or sign-in fails, **do not run the tool**.
 
-## Proposed data
+## Data
 
 | Record | Purpose |
 |---|---|
@@ -66,7 +69,7 @@ If policy, audit, or sign-in fails, **do not run the tool**.
 | `McpConnection` | One person's encrypted sign-in to one server |
 | `McpTool` | Tool details, fingerprint, allowed flag, risk |
 | `OAuthState` | Short-lived, one-use sign-in attempt |
-| `ToolCall` | Audit record without secrets |
+| `AuditEntry` | History without secrets; linked hashes, no edits |
 
 ## Sign-in rules
 
@@ -78,12 +81,12 @@ If policy, audit, or sign-in fails, **do not run the tool**.
 - Never send an AgentOPSYN token to an MCP server.
 - On disconnect, delete the token and revoke it when supported.
 
-## Custom server rules (if Q4 = A)
+## Custom server rules
 
 - HTTPS only, with normal certificate checks
 - Block private, local, link-local, and cloud-metadata addresses
-- Check every DNS result and redirect; connect only to the checked address
-- Limit redirects, time, and result size
+- Check every DNS result; connect only to the checked address
+- Follow no redirects; limit time (30 s) and result size (5 MB)
 - Do not allow users to enter commands (`stdio`)
 - New or changed tools stay off until an admin reviews them
 
