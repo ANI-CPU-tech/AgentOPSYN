@@ -32,15 +32,45 @@ blocked contains "Only read-only tools may be used here." if {
 	tier != 0
 }
 
+# An approval is one person's, for one exact tool and one exact payload.
+blocked contains "Incomplete approval." if {
+	input.approved == true
+	not approval_complete
+}
+
+blocked contains "An approval is not valid here." if {
+	input.approved == true
+	input.approval.approver_id != input.user.id
+}
+
+blocked contains "An approval is not exact." if {
+	input.approved == true
+	input.approval.exact != true
+}
+
+blocked contains "An approval needs an execution key." if {
+	input.approved == true
+	not is_string(input.approval.execution_key)
+}
+
 complete if {
 	is_boolean(input.read_only)
+	is_boolean(input.approved)
 	is_boolean(input.server.enabled)
 	is_boolean(input.tool.allowed)
 	is_string(input.tool.status)
+	is_string(input.user.id)
 	is_string(input.user.role)
 	is_string(input.user.org_id)
 	is_string(input.server.org_id)
 	is_boolean(input.tool.destructive_hint)
+}
+
+approval_complete if {
+	is_string(input.approval.action_id)
+	is_string(input.approval.approver_id)
+	is_string(input.approval.execution_key)
+	is_boolean(input.approval.exact)
 }
 
 # A server that calls its own tool destructive is never treated as read-only.
@@ -56,7 +86,16 @@ decision := {"decision": "allow", "reason": "Read-only tool."} if {
 	tier == 0
 }
 
+# Only a person's exact approval allows a change. The gateway also checks the
+# action in the database; this rule prevents a bypass in the policy layer.
+decision := {"decision": "allow", "reason": "Approved by a person."} if {
+	count(blocked) == 0
+	tier > 0
+	input.approved == true
+}
+
 decision := {"decision": "needs_approval", "reason": "This tool can change things, so a person must approve it."} if {
 	count(blocked) == 0
 	tier > 0
+	input.approved != true
 }

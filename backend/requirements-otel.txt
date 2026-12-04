@@ -1,0 +1,5 @@
+# Optional tracing packages. They are installed in the backend image; tracing
+# stays off unless OTEL_ENABLED=True. For a local virtualenv:
+#   pip install -r requirements-otel.txt
+opentelemetry-sdk==1.45.3
+opentelemetry-exporter-otlp-proto-http==1.45.3

@@ -1,6 +1,6 @@
 # Plan
 
-**Status: Stages 0, 1, and 2 are built and tested locally. Stage 2 waits for owner review.**
+**Status: Stages 0 to 6 are built and tested locally. Owner review and real accounts still needed.**
 
 Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -43,9 +43,9 @@ Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECT
 - [x] Block unsafe addresses and oversized results
 - [x] Add website pages to add, sign in, test, disable, and remove a server
 - [x] Add a catalogue of 31 developer connectors
-- [ ] Owner signs in to GitHub (done), Atlassian, Notion, and Slack
-- [x] Keep alert webhooks and add signature checks (no website page for signed addresses yet)
-- [ ] Remove old API-key integrations (Q8; after real sign-ins work)
+- [ ] Owner signs in to Atlassian, Notion, and Slack (GitHub done)
+- [x] Keep alert webhooks, add signature checks, and add the signed-webhook page
+- [x] Remove old API-key integrations (Q8; signed webhooks kept)
 
 **Done when:** two people in one organization use separate sign-ins, another organization sees neither, and blocked tools cannot run.
 
@@ -68,11 +68,11 @@ Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECT
 **Goal:** approve, run, check, and undo real actions.
 **Needs:** Q5, Q6, Q7, Q9, F2.
 
-- [ ] Add Approve, Edit, and Reject; recheck risk after edits
-- [ ] Stop the same action running twice
-- [ ] Build our own MCP server for allowed operations
-- [ ] Add restart, scale, rollback, Jira, and Slack actions
-- [ ] Add checks, up to 3 tries with waits, undo, and paging
+- [x] Add Approve, Edit, and Reject; recheck risk after edits
+- [x] Stop the same action running twice
+- [x] Build our own MCP server for allowed operations
+- [x] Add restart, scale, rollback, Jira, and Slack actions
+- [x] Add checks, up to 3 tries with waits, undo, and paging
 
 **Done when:** tests cover success, failure, undo, undo failure, and two people approving at once.
 
@@ -81,19 +81,21 @@ Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECT
 **Goal:** find the right runbook and learn from verified fixes.
 **Needs:** F4.
 
-- [ ] Use bge-m3 (1,024 numbers per text; today it is 768) and rebuild search data
-- [ ] Combine keyword and meaning search, then re-rank
-- [ ] Make runbooks searchable and keep old versions
-- [ ] Store success scores
-- [ ] Save verified fixes as draft runbooks for review
+- [x] Use bge-m3 (1,024 numbers per text; today it is 768) and rebuild search data
+- [x] Combine keyword and meaning search, then re-rank
+- [x] Make runbooks searchable and keep old versions
+- [x] Store success scores
+- [x] Save verified fixes as draft runbooks for review
 
 **Done when:** a fixed set of test questions scores better than today's search.
 
+Benchmark command and tests are in place; the real bge-m3 run is pending (P13).
+
 ## Stage 5: More ways to ask
 
-- [ ] Slack app with signature checks
-- [ ] VS Code access
-- [ ] Links to sources in every answer
+- [x] Slack app with signature checks
+- [x] VS Code access
+- [x] Links to sources in every answer
 
 **Done when:** the same user permissions apply on web, Slack, and VS Code.
 
@@ -101,13 +103,15 @@ Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECT
 
 **Needs:** F3.
 
-- [ ] OpenTelemetry tracing; optional Langfuse
-- [ ] Backups and a tested restore
-- [ ] GitHub Actions build and deploy
-- [ ] Load, security, and recovery tests
-- [ ] Monitoring and an operations guide
+- [x] OpenTelemetry tracing; optional Langfuse
+- [x] Backups and a tested restore
+- [x] GitHub Actions build and deploy (written, not run on GitHub)
+- [x] Load, security, and recovery tests (local)
+- [x] Monitoring and an operations guide
 
 **Done when:** deploy, rollback, and restore have each been tested.
+
+Restore was tested locally. Deploy and rollback are written but not yet run on a real server (P14).
 
 ## Rules for every stage
 

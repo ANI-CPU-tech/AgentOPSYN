@@ -1,30 +1,30 @@
 import json
+import re
 import secrets
 
-from django.db import transaction
+from django.conf import settings
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from accounts.models import User
 from accounts.permissions import IsAdmin
-from agent import alerts
+from agent import alerts, llm, runner
 from .adapters import get_adapter
-from .authentication import APIKeyAuthentication
 from .crypto import decrypt_credential, encrypt_credential
-from .handshakes import verify_github, verify_jira, verify_notion, verify_slack
-from .models import Event, Integration, WebhookEndpoint
-from .serializers import (
-    SECRET_KEYS,
-    EventSerializer,
-    IntegrationSerializer,
-    WebhookEndpointSerializer,
+from .models import Event, SlackUser, WebhookEndpoint
+from .serializers import EventSerializer, WebhookEndpointSerializer
+from .tasks import (
+    normalize_and_embed,
+    post_slack_answer,
+    post_slack_channel_answer,
 )
-from .tasks import normalize_and_embed, scrape_github_history, sync_notion_pages
 from .webhooks import verify_signature
 
 MAX_WEBHOOK_BYTES = 1_000_000
+MENTION = re.compile(r"<@[A-Z0-9]+>", re.IGNORECASE)
 
 
 def _ingest(source, payload, headers, org, signed=False):
@@ -63,22 +63,6 @@ def _ingest(source, payload, headers, org, signed=False):
     return Response({"event_id": str(event.id)}, status=status.HTTP_202_ACCEPTED)
 
 
-class WebhookReceiverView(APIView):
-    """Old API-key webhook. Removed together with the old integrations (D12)."""
-
-    authentication_classes = [APIKeyAuthentication]
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "webhook"
-
-    def post(self, request, source):
-        if source not in ("github", "jira", "slack", "notion", "datadog"):
-            return Response(
-                {"detail": "Unknown source."}, status=status.HTTP_404_NOT_FOUND
-            )
-        return _ingest(source, request.data, request.headers, request.user.org)
-
-
 class SignedWebhookView(APIView):
     """Each organization has its own address and secret per provider."""
 
@@ -86,6 +70,108 @@ class SignedWebhookView(APIView):
     permission_classes = []
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "webhook"
+
+    def _slack_user(self, endpoint, slack_user_id):
+        if not slack_user_id:
+            return None
+        link = (
+            SlackUser.objects.select_related("user")
+            .filter(org_id=endpoint.org_id, slack_user_id=slack_user_id)
+            .first()
+        )
+        if link is None or not link.user.is_active:
+            return None
+        return link.user
+
+    def _start(self, user, text, endpoint, response_url="", channel="", thread_ts=""):
+        text = text.replace("\x00", "").strip()
+        if not text:
+            return Response(
+                {
+                    "response_type": "ephemeral",
+                    "text": "Ask a question after the command, for example: /opsyn why is checkout slow?",
+                }
+            )
+        if len(text) > 4000:
+            text = text[:4000]
+        if not llm.is_configured():
+            return Response(
+                {"response_type": "ephemeral", "text": "The AI model is not set up."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        try:
+            run = runner.start_question(user, text, "slack")
+        except (runner.TooBusy, llm.LimitReached) as exc:
+            return Response(
+                {"response_type": "ephemeral", "text": str(exc)},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        if response_url:
+            post_slack_answer.delay(str(run.pk), response_url)
+        elif channel:
+            post_slack_channel_answer.delay(str(run.pk), channel, thread_ts)
+        return Response(
+            {
+                "response_type": "ephemeral",
+                "text": (
+                    "Working on it. The answer will appear here, and the full "
+                    f"record is at {settings.FRONTEND_URL}/dashboard"
+                ),
+            }
+        )
+
+    def _slash_command(self, endpoint, payload):
+        if payload.get("command") not in ("/opsyn", "/agentopsyn"):
+            return Response(
+                {"response_type": "ephemeral", "text": "Unknown command."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # Slack retries a slow command. The first one already started the work.
+        if str(payload.get("retry_num") or payload.get("X-Slack-Retry-Num") or "0") != "0":
+            return Response({"response_type": "ephemeral", "text": "Still working."})
+        user = self._slack_user(endpoint, payload.get("user_id"))
+        if user is None:
+            return Response(
+                {
+                    "response_type": "ephemeral",
+                    "text": (
+                        "Your Slack account is not linked to AgentOPSYN. Ask an "
+                        "admin to link it on the Connectors page."
+                    ),
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return self._start(
+            user,
+            payload.get("text", ""),
+            endpoint,
+            response_url=str(payload.get("response_url") or ""),
+        )
+
+    def _event(self, endpoint, payload):
+        if payload.get("type") == "url_verification":
+            return Response({"challenge": str(payload.get("challenge", ""))})
+        if payload.get("type") != "event_callback":
+            return Response({"ok": True})
+        event = payload.get("event") or {}
+        if event.get("type") not in ("app_mention", "message"):
+            return Response({"ok": True})
+        if event.get("bot_id") or event.get("subtype") == "bot_message":
+            return Response({"ok": True})
+        user = self._slack_user(endpoint, event.get("user"))
+        if user is None:
+            return Response({"ok": True})
+        text = MENTION.sub(" ", str(event.get("text") or ""))
+        if not text.strip() or text.strip() in ("help", "hi", "hello"):
+            text = "Say what you need, for example: why is checkout slow?"
+        self._start(
+            user,
+            text,
+            endpoint,
+            channel=str(event.get("channel") or ""),
+            thread_ts=str(event.get("thread_ts") or event.get("ts") or ""),
+        )
+        return Response({"ok": True})
 
     def post(self, request, pk):
         endpoint = (
@@ -105,23 +191,87 @@ class SignedWebhookView(APIView):
             return Response(
                 {"detail": "Invalid signature."}, status=status.HTTP_401_UNAUTHORIZED
             )
+
+        # Slack retries slow commands and events. The first request already
+        # started the work, so a retry must not start it again.
+        if endpoint.source == "slack" and request.headers.get(
+            "X-Slack-Retry-Num", "0"
+        ) not in ("", "0"):
+            return Response({"ok": True})
+
+        if endpoint.source == "slack" and "form" in (request.content_type or ""):
+            payload = request._request.POST
+            return self._slash_command(endpoint, payload)
         try:
             payload = json.loads(body)
         except ValueError:
             return Response(
                 {"detail": "Invalid JSON."}, status=status.HTTP_400_BAD_REQUEST
             )
-
-        # Slack asks for this once when the address is added.
-        if (
-            endpoint.source == "slack"
-            and isinstance(payload, dict)
-            and payload.get("type") == "url_verification"
-        ):
-            return Response({"challenge": str(payload.get("challenge", ""))})
+        if endpoint.source == "slack":
+            return self._event(endpoint, payload)
         return _ingest(
             endpoint.source, payload, request.headers, endpoint.org, signed=True
         )
+
+
+class SlackUserView(APIView):
+    """Admins link a Slack account to an AgentOPSYN person, one per company."""
+
+    permission_classes = [IsAdmin]
+
+    def get(self, request):
+        links = SlackUser.objects.filter(org=request.user.org).select_related("user")
+        return Response(
+            [
+                {
+                    "id": str(link.id),
+                    "slack_user_id": link.slack_user_id,
+                    "email": link.user.email,
+                }
+                for link in links
+            ]
+        )
+
+    def post(self, request):
+        slack_user_id = str(request.data.get("slack_user_id") or "").strip()
+        email = str(request.data.get("email") or "").strip().lower()
+        if not slack_user_id or not email:
+            return Response(
+                {"detail": "slack_user_id and email are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user = User.objects.filter(email=email, org=request.user.org).first()
+        if user is None:
+            return Response(
+                {"detail": "No person in this company has that email."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        link, created = SlackUser.objects.update_or_create(
+            org=request.user.org,
+            slack_user_id=slack_user_id,
+            defaults={"user": user},
+        )
+        return Response(
+            {
+                "id": str(link.id),
+                "slack_user_id": link.slack_user_id,
+                "email": link.user.email,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class SlackUserDetailView(APIView):
+    permission_classes = [IsAdmin]
+
+    def delete(self, request, pk):
+        deleted, _ = SlackUser.objects.filter(
+            pk=pk, org=request.user.org
+        ).delete()
+        if not deleted:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class WebhookEndpointView(APIView):
@@ -173,132 +323,6 @@ class WebhookEndpointDetailView(APIView):
         if not deleted:
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-def _verify_and_encrypt(source, config, saved=None):
-    """Check new credentials with the provider and encrypt them. Returns (config, error)."""
-    config = dict(config)
-    saved = saved or {}
-    token = config.get("token")
-    if source == "github" and token and not verify_github(token):
-        return None, "Invalid GitHub token."
-    if source == "notion" and token and not verify_notion(token):
-        return None, "Invalid Notion token."
-    if source == "jira" and token:
-        domain = config.get("domain") or saved.get("domain") or ""
-        email = config.get("email") or saved.get("email") or ""
-        if not verify_jira(domain, email, token):
-            return None, "Invalid Jira credentials."
-    if (
-        source == "slack"
-        and "webhook_url" in config
-        and not verify_slack(config["webhook_url"])
-    ):
-        return None, "Invalid Slack webhook URL."
-    for key in SECRET_KEYS & config.keys():
-        config[key] = encrypt_credential(str(config[key]))
-    return config, None
-
-
-def _start_sync(integration, user, limit=50):
-    if not integration.is_active:
-        return
-    if integration.source == "github":
-        repositories = integration.config.get("repositories", [])
-        if isinstance(repositories, str):
-            repositories = [repositories]
-        for repo_name in repositories:
-            scrape_github_history.delay(
-                repo_full_name=repo_name,
-                org_id=str(integration.org_id),
-                user_id=str(user.id),
-                limit=limit,
-            )
-    elif integration.source == "notion":
-        sync_notion_pages.delay(
-            integration_id=str(integration.id), org_id=str(integration.org_id)
-        )
-
-
-def _bad_request(detail):
-    return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
-
-
-class IntegrationListCreateView(APIView):
-    """Old API-key integrations. They are replaced by MCP connectors."""
-
-    permission_classes = [IsAdmin]
-
-    def get(self, request):
-        integrations = Integration.objects.filter(org=request.user.org)
-        return Response(IntegrationSerializer(integrations, many=True).data)
-
-    def post(self, request):
-        source = request.data.get("source")
-        config = request.data.get("config", {})
-        if not isinstance(config, dict):
-            return _bad_request("config must be an object.")
-        if Integration.objects.filter(org=request.user.org, source=source).exists():
-            return _bad_request(
-                f"Integration for {source} already exists. Use PUT to update."
-            )
-        config, error = _verify_and_encrypt(source, config)
-        if error:
-            return _bad_request(error)
-        serializer = IntegrationSerializer(data={"source": source, "config": config})
-        serializer.is_valid(raise_exception=True)
-        integration = serializer.save(org=request.user.org)
-        _start_sync(integration, request.user)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-
-class IntegrationDetailView(APIView):
-    permission_classes = [IsAdmin]
-
-    def _get_integration(self, pk, org):
-        return Integration.objects.filter(pk=pk, org=org).first()
-
-    def get(self, request, pk):
-        obj = self._get_integration(pk, request.user.org)
-        if not obj:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        return Response(IntegrationSerializer(obj).data)
-
-    def put(self, request, pk):
-        obj = self._get_integration(pk, request.user.org)
-        if not obj:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        config = request.data.get("config", {})
-        if not isinstance(config, dict):
-            return _bad_request("config must be an object.")
-        config, error = _verify_and_encrypt(obj.source, config, obj.config)
-        if error:
-            return _bad_request(error)
-        with transaction.atomic():
-            obj = Integration.objects.select_for_update().get(pk=obj.pk)
-            obj.config = {**obj.config, **config}
-            if isinstance(request.data.get("is_active"), bool):
-                obj.is_active = request.data["is_active"]
-            obj.save(update_fields=["config", "is_active"])
-        _start_sync(obj, request.user)
-        return Response(IntegrationSerializer(obj).data)
-
-    def delete(self, request, pk):
-        obj = self._get_integration(pk, request.user.org)
-        if not obj:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        obj.is_active = False
-        obj.save(update_fields=["is_active"])
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-    def patch(self, request, pk):
-        obj = self._get_integration(pk, request.user.org)
-        if not obj:
-            return Response(status=status.HTTP_404_NOT_FOUND)
-        if not obj.is_active:
-            return _bad_request("This integration is turned off.")
-        _start_sync(obj, request.user)
-        return Response({"detail": "Sync triggered!"}, status=status.HTTP_200_OK)
 
 
 class EventListView(APIView):

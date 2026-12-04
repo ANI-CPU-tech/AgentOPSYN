@@ -1,11 +1,14 @@
 import hashlib
 import json
+import logging
 import uuid
 
 from django.db import connection, transaction
 from django.utils import timezone
 
 from .models import AuditEntry
+
+logger = logging.getLogger(__name__)
 
 GENESIS = "0" * 64
 _SECRET_WORDS = ("token", "secret", "password", "authorization", "api_key", "apikey",
@@ -80,6 +83,14 @@ def record(event, user, server=None, tool=None, call_id=None, detail=None):
     )
     entry.hash = _hash(entry)
     entry.save(force_insert=True)
+
+    def anchor():
+        from . import audit_anchor
+
+        audit_anchor.append(entry)
+
+    # If the surrounding transaction rolls back, no anchor line should remain.
+    transaction.on_commit(anchor)
     return entry
 
 

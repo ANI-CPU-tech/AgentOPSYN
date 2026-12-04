@@ -15,6 +15,16 @@ The current spec is [2026-07-28](https://modelcontextprotocol.io/specification/2
 
 Official Python SDK seen: `mcp` 2.3.0. Its `Client` supports both old and new servers; four real public servers worked. SDK v2 renamed its `FastMCP` class to `MCPServer`. The separate `fastmcp` package is not used (D13).
 
+## Our operations server
+
+`backend/ops_mcp/` is our own server (D13), built with the SDK's `MCPServer`.
+It offers six reviewed tools: deployment status, restart, scale, rollback, Jira
+issue creation, and a Slack message. It repeats its own namespace, deployment,
+project, and channel allowlists, so a policy mistake in the gateway cannot
+widen it. Register it with `python manage.py register_ops_server`; the command
+refuses tools it does not know and every call still passes through the gateway,
+policy, approval, and audit path.
+
 ## Sign-in choice order
 
 1. App details registered by the owner

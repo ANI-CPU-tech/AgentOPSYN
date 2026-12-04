@@ -84,3 +84,27 @@ class WebhookEndpoint(models.Model):
 
     def __str__(self):
         return f"{self.org_id} {self.source}"
+
+
+class SlackUser(models.Model):
+    """Links a Slack account to one AgentOPSYN person, with that person's role."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    org = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="slack_users"
+    )
+    slack_user_id = models.CharField(max_length=64)
+    user = models.ForeignKey(
+        "accounts.User", on_delete=models.CASCADE, related_name="slack_links"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["org", "slack_user_id"], name="unique_slack_user_per_org"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.slack_user_id} -> {self.user.email}"

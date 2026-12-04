@@ -20,9 +20,15 @@ class AgentActionSerializer(serializers.ModelSerializer):
             "approved_at",
             "executed_at",
             "execution_result",
+            "verification",
             "rejection_reason",
             "retry_count",
+            "undo_status",
+            "undo_result",
+            "paged_at",
+            "runbook_id",
             "created_at",
+            "updated_at",
         ]
         read_only_fields = fields
 

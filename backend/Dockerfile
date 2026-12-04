@@ -6,8 +6,8 @@ ENV PYTHONUNBUFFERED=1 \
 
 # Same user ID as a typical first Linux user, so files made in dev are yours.
 RUN useradd --create-home --uid 1000 app \
-    && mkdir -p /home/app/.cache/huggingface \
-    && chown -R app:app /home/app/.cache
+    && mkdir -p /home/app/.cache/huggingface /var/lib/agentopsyn/audit \
+    && chown -R app:app /home/app/.cache /var/lib/agentopsyn
 
 WORKDIR /app
 
@@ -15,8 +15,15 @@ RUN pip install --no-cache-dir --default-timeout=1000 \
     torch==2.4.1 \
     --index-url https://download.pytorch.org/whl/cpu
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt
+# pg_dump, pg_restore, createdb, and dropdb are used by scripts/backup.sh and
+# scripts/verify_restore.sh when run as a one-off Compose service.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt requirements-otel.txt .
+RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt \
+    && pip install --no-cache-dir --default-timeout=1000 -r requirements-otel.txt
 
 COPY --chown=app:app . .
 USER app

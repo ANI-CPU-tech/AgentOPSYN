@@ -145,6 +145,8 @@ TEMPLATES = [
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
+        # VS Code uses a personal key. It has exactly the same role and company.
+        "integrations.authentication.APIKeyAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_THROTTLE_RATES": {
@@ -210,11 +212,45 @@ AI_ORG_DAILY_MAX_COST_USD = Decimal(os.getenv("AI_ORG_DAILY_MAX_COST_USD", "1"))
 AI_USER_MAX_ACTIVE_RUNS = int(os.getenv("AI_USER_MAX_ACTIVE_RUNS", "2"))
 AI_ORG_MAX_ALERT_RUNS_PER_HOUR = int(os.getenv("AI_ORG_MAX_ALERT_RUNS_PER_HOUR", "10"))
 
+# Approved actions. Retries are only used for actions known to be repeatable.
+ACTION_MAX_TRIES = int(os.getenv("ACTION_MAX_TRIES", "3"))
+ACTION_RETRY_DELAYS = [
+    int(v) for v in os.getenv("ACTION_RETRY_DELAYS", "5,15").split(",") if v.strip()
+]
+# A worker that dies mid-action leaves it "executing". After this long, a
+# periodic task marks the result unknown and pages instead of retrying blindly.
+ACTION_STUCK_AFTER_SECONDS = int(os.getenv("ACTION_STUCK_AFTER_SECONDS", "600"))
+# F2 is open: who receives "page on-call". Until the owner decides, configure one
+# of these. With neither set, the failure is logged and shown on the action.
+PAGING_WEBHOOK_URL = os.getenv("PAGING_WEBHOOK_URL", "").strip()
+PAGING_SLACK_WEBHOOK_URL = os.getenv("PAGING_SLACK_WEBHOOK_URL", "").strip()
+
+# Search. bge-m3 returns 1,024 numbers per text. D18: keep old data and add on top.
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3")
+EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "1024"))
+EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "16"))
+KNOWLEDGE_VECTOR_CANDIDATES = int(os.getenv("KNOWLEDGE_VECTOR_CANDIDATES", "50"))
+KNOWLEDGE_KEYWORD_CANDIDATES = int(os.getenv("KNOWLEDGE_KEYWORD_CANDIDATES", "50"))
+KNOWLEDGE_RRF_K = int(os.getenv("KNOWLEDGE_RRF_K", "60"))
+
+# Slack app. The signing secret stays per webhook endpoint in the database.
+SLACK_BOT_TOKEN = os.getenv("SLACK_BOT_TOKEN", "").strip()
+
+# OpenTelemetry. Off by default; no data leaves the deployment unless configured.
+OTEL_ENABLED = os.getenv("OTEL_ENABLED", "False") == "True"
+OTEL_SERVICE_NAME = os.getenv("OTEL_SERVICE_NAME", "agentopsyn")
+OTEL_EXPORTER_OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+OTEL_EXPORTER_OTLP_HEADERS = os.getenv("OTEL_EXPORTER_OTLP_HEADERS", "")
+LANGFUSE_PUBLIC_KEY = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
+LANGFUSE_SECRET_KEY = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
+LANGFUSE_HOST = os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com").rstrip("/")
+
+# The audit hash chain lives in the database. A periodic anchor outside the
+# database detects a database owner who rewrites the whole chain (S16).
+AUDIT_ANCHOR_DIR = os.getenv("AUDIT_ANCHOR_DIR", "")
+AUDIT_ANCHOR_KEY = os.getenv("AUDIT_ANCHOR_KEY", "")
+
 CELERY_BEAT_SCHEDULE = {
-    "sync-github-history-every-6-hours": {
-        "task": "integrations.tasks.sync_all_github_repos",
-        "schedule": crontab(minute=0, hour="*/6"),  # Runs every 6 hours
-    },
     "clean-old-sign-ins": {
         "task": "gateway.tasks.clean_old_sign_ins",
         "schedule": crontab(minute=15),
@@ -222,6 +258,10 @@ CELERY_BEAT_SCHEDULE = {
     "restart-stuck-runs": {
         "task": "agent.tasks.restart_stuck_runs",
         "schedule": crontab(),
+    },
+    "recover-stuck-actions": {
+        "task": "approvals.executor.recover_stuck_actions",
+        "schedule": crontab(minute="*/5"),
     },
 }
 # AI runs wait on other services, so they get their own worker.

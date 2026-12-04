@@ -24,7 +24,11 @@ class Embedding(models.Model):
         Organization, on_delete=models.CASCADE, related_name="embeddings"
     )
     context_chunk = models.TextField()
-    embedding = VectorField(dimensions=768)
+    # Stage 4: bge-m3 gives 1,024 numbers. The old 768-number column stays so
+    # existing rows are never rewritten (D18). New rows fill embedding_v2.
+    embedding = VectorField(dimensions=768, null=True, blank=True)
+    embedding_v2 = VectorField(dimensions=1024, null=True, blank=True)
+    embedding_model = models.CharField(max_length=120, blank=True, default="")
     chunk_index = models.IntegerField()
     repo_name = models.CharField(max_length=255, blank=True, default="", db_index=True)
     checkpoint = models.BooleanField(default=False)

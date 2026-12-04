@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, KeyboardEvent } from "react";
 import { api, errorText } from "@/utils/api";
-import RunView, { isActive, Run } from "./RunView";
+import RunView, { isActive, needsPolling, Run } from "./RunView";
 
 interface Item {
   id: string;
@@ -44,7 +44,7 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
   }, []);
 
   // Follow unfinished questions, also after a page reload.
-  const activeIds = items.filter((i) => isActive(i.run)).map((i) => i.id).join(",");
+  const activeIds = items.filter((i) => needsPolling(i.run)).map((i) => i.id).join(",");
   useEffect(() => {
     if (!activeIds) return;
     let stopped = false;

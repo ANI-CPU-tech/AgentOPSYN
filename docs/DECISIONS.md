@@ -27,7 +27,7 @@
 
 ## Set by the builder, for owner review
 
-These were needed for Stage 2. They are safe defaults, not owner decisions.
+These were needed for later stages. They are safe defaults, not owner decisions.
 
 | ID | Choice | Why |
 |---|---|---|
@@ -35,6 +35,14 @@ These were needed for Stage 2. They are safe defaults, not owner decisions.
 | B-2 | Only signed Datadog alerts start the AI | Other events are too many and are not always problems |
 | B-3 | Per question: 240 s, 8 tool calls, 40,000 tokens, $0.05. Per organization and day: 200,000 tokens, $1 | Limits were required but no numbers were given; all are settings |
 | B-4 | The answer is shown before the approval wait | The person needs the facts to decide |
+| B-5 | Until F2 is answered, paging goes to a configured webhook (`PAGING_WEBHOOK_URL` or `PAGING_SLACK_WEBHOOK_URL`); with neither, it logs and shows the failure | A safe destination was needed to finish Stage 3 without inventing an owner decision |
+| B-6 | AI-written runbooks and verified-fix runbooks start as drafts; an admin publishes them | Wrong or one-off advice must not become searchable knowledge automatically |
+| B-7 | Only admins link Slack member IDs to people; a person's own role is used | Same permission rule as the website (D7) |
+| B-8 | Anyone may create a personal API key; admins can see company keys, others only their own | VS Code needs access without sharing a key; the person's role still applies |
+| B-9 | OpenTelemetry is off by default and carries no prompt, token, or tool result | Tracing must not create a new data leak |
+| B-10 | Compose requires `DB_PASSWORD`; there is no sample password | S17; a checked-in sample is a production hazard |
+| B-11 | The outside audit anchor is written after the database commit and must be backed up with it | Avoid orphan lines when a transaction rolls back |
+| B-12 | S13 and B18 keep today's behavior until the owner answers | Do not infer a company-wide history or open joining rule |
 
 D7 explains "users" in D2: anyone may connect, but only admins add.
 
@@ -42,10 +50,12 @@ D7 explains "users" in D2: anyone may connect, but only admins add.
 
 | ID | Question | Needed by |
 |---|---|---|
-| F2 | Who or what receives "page on-call"? | Stage 3 |
-| S13 | Should every member read the whole company's chat history? Until answered: no (B-1) | Before production |
-| B18 | Should only admins be able to join a workspace? | Before production |
+| F2 | Who or what receives "page on-call"? Until answered, set `PAGING_WEBHOOK_URL` or `PAGING_SLACK_WEBHOOK_URL` (B-5) | Before production |
+| S13 | Should every member read the whole company's chat history? Until answered: no (B-1/B-12) | Before production |
+| B18 | Should only admins be able to join a workspace? Until answered: yes (B-12) | Before production |
 | Q12 | Grafana Cloud does offer standard MCP sign-in at `https://mcp.grafana.com/mcp`. Our earlier note said Grafana did not. Add it? (Changes D14) | Any time |
+| — | Is Stage 2 accepted? Are B-1 to B-4 fine? | Before owner sign-off |
+| — | Does the owner approve B-5 to B-12, the Stage 3–6 defaults? | Before production |
 
 ## Conflicts in the diagram
 
@@ -55,7 +65,7 @@ D7 explains "users" in D2: anyone may connect, but only admins add.
 | "No shared API keys" | Alerts have no signed-in user | D15 |
 | "No shared API keys" | Self-hosted Grafana does not start a standard MCP sign-in; Grafana Cloud does | D14, Q12 |
 | "Every action has a reverse" | A sent message cannot always be fully undone | Proposed: label it and always ask |
-| "Cannot be edited" audit log | A database owner can still change data | Built: the database refuses edits, and linked hashes detect changes |
+| "Cannot be edited" audit log | A database owner can still change data | Built: the database refuses edits, linked hashes detect changes, and an outside anchor detects a full rewrite when configured |
 
 ## Adding a decision
 

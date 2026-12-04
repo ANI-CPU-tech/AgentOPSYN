@@ -23,6 +23,7 @@ from gateway.models import McpTool
 from knowledge.retriever import semantic_search
 
 from . import llm
+from .guard import screen_arguments
 from .llm import AgentStop, LimitReached
 from .models import AgentRun, RunStep
 from .tools import actor_for, choose, result_text, usable_tools
@@ -166,6 +167,35 @@ def _arguments(call):
     return value
 
 
+def _source_url(text):
+    """A safe link a person can open, taken from a tool result.
+
+    Only http(s) links are used, and a human-readable page is preferred over
+    an API address. The text is untrusted, so the link is only shown; it is
+    never fetched by us.
+    """
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return ""
+    pages, others = [], []
+    stack, seen = [data], 0
+    while stack and seen < 10_000:
+        node = stack.pop()
+        seen += 1
+        if isinstance(node, dict):
+            for key, bucket in (("html_url", pages), ("url", others)):
+                value = node.get(key)
+                if isinstance(value, str) and value.startswith(("https://", "http://")):
+                    bucket.append(value[:2000])
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    for value in pages + others:
+        return value
+    return ""
+
+
 def _wanted(run, state):
     """Text used only to rank tools. "README" alone does not lead to a file reader."""
     text = run.input_text[:500]
@@ -250,6 +280,11 @@ def _search_knowledge(run):
                 "kind": "knowledge",
                 "label": "Saved knowledge",
                 "text": row["content"][:2000],
+                "url": (
+                    f"{settings.FRONTEND_URL.rstrip('/')}/runbooks/{row['runbook_id']}"
+                    if row.get("runbook_id")
+                    else ""
+                ),
             }
         )
     return findings
@@ -352,7 +387,9 @@ def _read(run, item, arguments, number):
         if user is None:
             raise NeedsSignIn("This connector is no longer available.")
         result = service.call_tool(user, tool, arguments, read_only=True, run=run)
-        finding["text"] = result_text(result, MAX_FINDING_CHARS) or "Empty result."
+        text = result_text(result, MAX_FINDING_CHARS) or "Empty result."
+        finding["text"] = text
+        finding["url"] = _source_url(text)
         finding["failed"] = result.is_error
     except McpTool.DoesNotExist:
         finding.update(text="This tool was removed.", failed=True)
@@ -440,26 +477,42 @@ def risk_check(state: State):
         if decision != "needs_approval":
             notes.append(f"A suggested change ({tool.name}) was dropped: {reason}")
             continue
-        action, _ = AgentAction.objects.get_or_create(
+        unsafe = screen_arguments(item["arguments"], state["findings"], run.input_text)
+        if unsafe:
+            notes.append(f"A suggested change ({tool.name}) was dropped: {unsafe}")
+            continue
+
+        tier = max(tool.risk_tier, 1)
+        payload = {
+            "tool_id": str(tool.pk),
+            "tool": tool.name,
+            "server": tool.server.name,
+            "risk_tier": tier,
+            # The approval is only for this exact version of the tool.
+            "fingerprint": tool.fingerprint,
+            "arguments": item["arguments"],
+        }
+        action, created = AgentAction.objects.get_or_create(
             run=run,
             position=position,
             defaults={
                 "org_id": run.org_id,
                 "query_log_id": run.query_log_id,
                 "action_type": "mcp_tool",
-                "risk_level": RISK_LEVELS[max(tool.risk_tier, 1)],
-                "payload": {
-                    "tool_id": str(tool.pk),
-                    "tool": tool.name,
-                    "server": tool.server.name,
-                    "risk_tier": max(tool.risk_tier, 1),
-                    # The approval is only for this exact version of the tool.
-                    "fingerprint": tool.fingerprint,
-                    "arguments": item["arguments"],
-                },
+                "risk_level": RISK_LEVELS[tier],
+                "payload": payload,
                 "impact_summary": f"{tool.server.name}: {tool.name}",
             },
         )
+        # A restarted step must show the current suggestion, unless a person
+        # already decided on the old one.
+        if not created and action.status == "pending":
+            action.payload = payload
+            action.risk_level = RISK_LEVELS[tier]
+            action.impact_summary = f"{tool.server.name}: {tool.name}"
+            action.save(
+                update_fields=["payload", "risk_level", "impact_summary", "updated_at"]
+            )
         saved.append(str(action.pk))
     return {"notes": notes, "proposals": saved}
 
@@ -553,6 +606,7 @@ def answer(state: State):
                 "kind": f["kind"],
                 "label": f["label"],
                 "arguments": f.get("arguments"),
+                "url": f.get("url", ""),
                 "time": f.get("time"),
                 "failed": f.get("failed", False),
                 "cited": f["id"] in cited,

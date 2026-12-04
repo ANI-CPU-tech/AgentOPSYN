@@ -11,6 +11,16 @@ class RunActionSerializer(serializers.Serializer):
     tool = serializers.CharField(source="payload.tool")
     risk_tier = serializers.IntegerField(source="payload.risk_tier")
     arguments = serializers.JSONField(source="payload.arguments")
+    approved_at = serializers.DateTimeField()
+    executed_at = serializers.DateTimeField()
+    execution_result = serializers.JSONField()
+    verification = serializers.JSONField()
+    undo_status = serializers.CharField()
+    undo_result = serializers.JSONField()
+    retry_count = serializers.IntegerField()
+    paged_at = serializers.DateTimeField()
+    rejection_reason = serializers.CharField()
+    runbook_id = serializers.UUIDField()
 
 
 class RunSummarySerializer(serializers.ModelSerializer):

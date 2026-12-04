@@ -37,33 +37,34 @@ def generate_runbook(self, query_log_id: str):
         duplicate = find_duplicate(content, str(org.id))
 
         if duplicate and not existing_runbook:
-            # Merge — update the existing duplicate instead of creating new
-            logger.info(
-                f"Near-duplicate detected — merging with runbook {duplicate.id}"
+            # Merge — update the existing duplicate instead of creating new.
+            logger.info("Near-duplicate detected — merging with runbook %s", duplicate.id)
+            from . import services
+
+            runbook = services.update_runbook(
+                duplicate,
+                content=content,
+                note="Near-duplicate merged",
             )
-            duplicate.content = content
-            duplicate.version += 1
-            duplicate.similarity_hash = content_hash
-            duplicate.save(
-                update_fields=["content", "version", "similarity_hash", "updated_at"]
-            )
-            runbook = duplicate
         elif existing_runbook:
-            # New version of existing runbook
-            existing_runbook.content = content
-            existing_runbook.version += 1
-            existing_runbook.similarity_hash = content_hash
-            existing_runbook.save(
-                update_fields=["content", "version", "similarity_hash", "updated_at"]
+            # New version of existing runbook.
+            from . import services
+
+            runbook = services.update_runbook(
+                existing_runbook,
+                content=content,
+                note="Runbook regenerated from the same question",
             )
-            runbook = existing_runbook
         else:
-            # Brand new runbook
+            # Brand new runbook. A person publishes it after review, so an AI
+            # draft never becomes searchable knowledge on its own.
             runbook = Runbook.objects.create(
                 query_log=query_log,
                 org=org,
                 title=f"Runbook: {query_log.query_text[:100]}",
                 content=content,
+                status="draft",
+                created_by=query_log.user,
                 similarity_hash=content_hash,
             )
 

@@ -68,13 +68,43 @@ class AccountTests(TestCase):
             self.register("b@one.test", invite_code=made["code"]).status_code, 400
         )
 
-    def test_only_admins_manage_invites_and_keys(self):
+    def test_only_admins_manage_invites_but_anyone_can_make_a_personal_key(self):
         self.register()
         self.register("b@one.test", invite_code=self.invite().data["code"])
         api = self.as_user("b@one.test")
-        for path in ("invites/", "api-keys/"):
-            self.assertEqual(api.get(f"/api/auth/{path}").status_code, 403)
-            self.assertEqual(api.post(f"/api/auth/{path}", {"label": "x"}).status_code, 403)
+        self.assertEqual(api.get("/api/auth/invites/").status_code, 403)
+        self.assertEqual(
+            api.post("/api/auth/invites/", {"label": "x"}).status_code, 403
+        )
+        made = api.post("/api/auth/api-keys/", {"label": "VS Code"}, format="json")
+        self.assertEqual(made.status_code, 201)
+        self.assertIn("raw_key", made.data)
+        self.assertEqual(len(api.get("/api/auth/api-keys/").data), 1)
+
+    def test_a_personal_key_keeps_the_persons_role(self):
+        self.register()
+        code = self.invite(role="viewer").data["code"]
+        self.register("b@one.test", invite_code=code)
+        made = self.as_user("b@one.test").post(
+            "/api/auth/api-keys/", {"label": "VS Code"}, format="json"
+        )
+        client = APIClient()
+        client.credentials(HTTP_X_API_KEY=made.data["raw_key"])
+        me = client.get("/api/auth/me/")
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.data["role"], "viewer")
+        self.assertEqual(me.data["email"], "b@one.test")
+
+    def test_a_person_cannot_revoke_someone_elses_key(self):
+        self.register()
+        self.register("b@one.test", invite_code=self.invite().data["code"])
+        admin_key = self.as_user("a@one.test").post(
+            "/api/auth/api-keys/", {"label": "admin"}, format="json"
+        )
+        reply = self.as_user("b@one.test").delete(
+            f"/api/auth/api-keys/{admin_key.data['id']}/"
+        )
+        self.assertEqual(reply.status_code, 404)
 
     def test_other_organization_cannot_remove_invite(self):
         self.register()

@@ -3,42 +3,49 @@
 Current endpoints, read from code. Base: `http://localhost:8000/api/`
 
 **Login:** send `Authorization: Bearer <access token>` unless marked otherwise.
+VS Code may send `X-API-Key: <personal key>` instead. Both use the same company
+and role checks.
 
 | Method | Path | Who | Purpose |
 |---|---|---|---|
+| GET | `health/` | Public | Process is alive; no database |
+| GET | `ready/` | Public | Database and cache answer; 503 when not |
 | POST | `auth/register/`, `auth/login/` | Public | Create account (`org_name` or `invite_code`); log in. Sets the renewal cookie |
 | POST | `auth/token/refresh/` | Cookie + `X-Requested-With: XMLHttpRequest` | Get new login token |
 | POST | `auth/logout/` | Cookie + same header | Cancel the session |
 | GET, POST | `auth/invites/` | Admin | List or create invite codes |
 | DELETE | `auth/invites/<id>/` | Admin | Cancel an unused code |
 | GET, PUT | `auth/me/` | Any user | Read or change profile |
-| GET, POST | `auth/api-keys/` | Admin | List or create keys |
-| DELETE | `auth/api-keys/<id>/` | Admin | Revoke key |
+| GET, POST | `auth/api-keys/` | Any user | List personal keys (admins see the company's); create a personal key for VS Code |
+| DELETE | `auth/api-keys/<id>/` | Owner or admin | Revoke a key |
 | GET, POST | `auth/teams/` | Admin | List or create teams |
 | POST | `auth/users/<id>/team/` | Admin | Set user's team |
-| POST | `webhooks/<source>/` | `X-API-Key` | Receive event (old, S5) |
-| POST | `webhooks/in/<id>/` | Provider signature | Receive event |
+| POST | `webhooks/in/<id>/` | Provider signature | Receive events, Slack commands/events |
 | GET, POST | `webhook-endpoints/` | Admin | List or create signed addresses; the secret is shown once |
 | DELETE | `webhook-endpoints/<id>/` | Admin | Remove one |
-| GET, POST | `integrations/` | Admin | Old API-key integrations |
-| GET, PUT, PATCH, DELETE | `integrations/<id>/` | Admin | Manage, sync, or turn off |
+| GET, POST | `slack-users/` | Admin | List or link Slack member IDs to people |
+| DELETE | `slack-users/<id>/` | Admin | Remove a link |
 | GET | `events/`, `events/<id>/` | Any user | Read events |
 | POST | `embeddings/search/` | Any user | Search knowledge |
-| POST | `embeddings/ingest/` | Any user | Add text |
+| POST | `embeddings/ingest/` | Any user | Add text (repeat-safe) |
 | POST | `query/` | Any user | Ask AI. Answers 202 at once; read `query/<id>/` for progress |
 | GET | `query/history/`, `query/<id>/` | Asker only | Own questions, with `run`: status, steps, answer, sources, suggested changes |
 | POST | `query/<id>/cancel/` | Asker only | Stop |
-| POST | `query/<id>/generate-runbook/` | Asker only | Create runbook (the company can read it) |
+| POST | `query/<id>/generate-runbook/` | Asker only | Create a draft runbook for review |
 | GET | `alerts/`, `alerts/<id>/` | Admin or engineer | Alert investigations |
 | GET | `actions/pending/` | Admin or engineer | Waiting actions |
-| GET, PUT | `actions/<id>/` | Admin or engineer | Read or edit action |
-| POST | `actions/<id>/approve/`, `actions/<id>/reject/` | Admin or engineer | Decide. AI-suggested changes can only be rejected until Stage 3 (409) |
-| GET | `actions/<id>/status/` | Any user | Read status |
+| GET, PUT | `actions/<id>/` | Admin or engineer | Read or edit action; an edit clears approval and rechecks risk |
+| POST | `actions/<id>/approve/`, `actions/<id>/reject/` | Admin or engineer | Decide; approval is bound to exact inputs |
+| GET | `actions/<id>/status/` | Any user | Read status, retries, verification, undo, paging |
+| POST | `actions/<id>/undo/` | Admin or engineer | Run the stored undo once |
 | GET | `actions/audit-log/` | Admin | Read audit log |
-| GET, POST | `runbooks/` | Any user | List or create |
-| POST | `runbooks/search/` | Any user | Search (B8) |
-| GET, PUT, DELETE | `runbooks/<id>/` | Any user | Read, change, or archive |
-| GET | `runbooks/<id>/versions/` | Any user | Versions (B9) |
+| GET, POST | `runbooks/` | Any user | List published/draft runbooks; create a draft |
+| POST | `runbooks/search/` | Any user | Hybrid published-runbook search; returns titles |
+| GET | `runbooks/<id>/` | Any user | Read a runbook |
+| PUT | `runbooks/<id>/` | Admin or engineer | Edit; saves a permanent version |
+| DELETE | `runbooks/<id>/` | Admin | Archive |
+| GET | `runbooks/<id>/versions/` | Any user | Permanent version history |
+| POST | `runbooks/<id>/publish/` | Admin | Publish a reviewed draft |
 
 ## MCP gateway
 

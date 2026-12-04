@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: ankane/pgvector:latest
+        env:
+          POSTGRES_DB: agentopsyn_db
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agentopsyn_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SECRET_KEY: ci-secret-key-that-is-long-enough-for-tests
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      DB_NAME: agentopsyn_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      FERNET_KEY: nvl2QzX_uGS_-qiqu5NcHj-TcgadRLUa9diQ2N0rJx0=
+      OPA_URL: http://127.0.0.1:8181
+      FRONTEND_URL: http://localhost:3000
+      BACKEND_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install CPU PyTorch
+        run: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+      - name: Install Python packages
+        run: pip install -r backend/requirements.txt
+      - name: Django checks
+        working-directory: backend
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+      - name: Backend tests
+        working-directory: backend
+        run: python manage.py test --noinput
+      - name: OPA policy tests
+        run: |
+          docker run --rm \
+            -v "$PWD/backend/policy:/policy:ro" \
+            openpolicyagent/opa:1.23.0 test /policy
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm run build
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: false
+          tags: agentopsyn-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile.prod
+          push: false
+          build-args: |
+            NEXT_PUBLIC_API_URL=https://example.invalid/api
+          tags: agentopsyn-frontend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

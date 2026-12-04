@@ -138,12 +138,18 @@ class QuestionTests(AgentTestCase):
 
     def test_knowledge_is_a_source(self):
         self.knowledge = [
-            {"content": "The disk was full.", "similarity": 0.8, "event_id": None},
+            {
+                "content": "The disk was full.",
+                "similarity": 0.8,
+                "event_id": None,
+                "runbook_id": "rb-1",
+            },
             {"content": "Unrelated.", "similarity": 0.1, "event_id": None},
         ]
         run = self.ask(replies=[TRIAGE, said("The disk was full [S1].")])
         self.assertEqual(len(run.sources), 1)
         self.assertTrue(run.grounded)
+        self.assertTrue(run.sources[0]["url"].endswith("/runbooks/rb-1"))
 
     def test_made_up_sources_are_removed(self):
         run = self.ask(replies=[TRIAGE, said("It broke [S7] again 【S9†L1】.")])
@@ -396,14 +402,23 @@ class ApprovalTests(AgentTestCase):
         self.assertEqual(data["run"]["actions"][0]["tool"], "delete_all")
         self.assertEqual(data["response_text"], "I suggest it.")
 
-    def test_approve_and_edit_are_refused_until_stage_3(self):
+    def test_approve_runs_separately_and_edit_is_refused_after(self):
         action = self.wait_for_approval().actions.get()
         api = self.api(self.admin)
-        self.assertEqual(api.post(f"/api/actions/{action.pk}/approve/").status_code, 409)
-        edit = api.put(f"/api/actions/{action.pk}/", {"payload": {"tool": "x"}}, format="json")
+        with mock.patch("approvals.executor.run_action.delay") as queued:
+            reply = api.post(f"/api/actions/{action.pk}/approve/")
+        self.assertEqual(reply.status_code, 202)
+        queued.assert_called_once_with(str(action.pk))
+        edit = api.put(
+            f"/api/actions/{action.pk}/",
+            {"arguments": {"service": "x"}},
+            format="json",
+        )
         self.assertEqual(edit.status_code, 409)
         action.refresh_from_db()
-        self.assertEqual((action.status, action.payload["tool"]), ("pending", "delete_all"))
+        self.assertEqual(
+            (action.status, action.payload["tool"]), ("approved", "delete_all")
+        )
         self.assertEqual(self.provider.calls, [])
 
     def test_wait_survives_a_restart_and_reject_finishes_it(self):
@@ -667,6 +682,19 @@ class SmallTextTests(TestCase):
         self.assertEqual(tools.result_text(result, 100), '{"sha":"a1","html_url":"y"}')
         long = ToolResult(False, [{"type": "text", "text": "z" * 500}])
         self.assertTrue(tools.result_text(long, 100).endswith("cut.]"))
+
+    def test_source_link_prefers_a_page_and_rejects_scripts(self):
+        raw = json.dumps(
+            {
+                "url": "https://api.example.com/items/1",
+                "items": [{"html_url": "https://github.com/acme/app/pull/1"}],
+            }
+        )
+        self.assertEqual(
+            graph._source_url(raw), "https://github.com/acme/app/pull/1"
+        )
+        self.assertEqual(graph._source_url('{"url":"javascript:alert(1)"}'), "")
+        self.assertEqual(graph._source_url("not json"), "")
 
     def test_evidence_fits_the_limit(self):
         items = [{"id": f"S{i}", "label": "x", "text": "y" * 5000} for i in range(8)]

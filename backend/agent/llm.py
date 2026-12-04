@@ -46,6 +46,18 @@ def _litellm():
     litellm.telemetry = False
     logging.getLogger("LiteLLM").setLevel(logging.WARNING)
     litellm.suppress_debug_info = True
+    if getattr(settings, "LANGFUSE_PUBLIC_KEY", "") and getattr(
+        settings, "LANGFUSE_SECRET_KEY", ""
+    ):
+        try:
+            import langfuse  # noqa: F401
+        except ImportError:
+            logger.warning(
+                "Langfuse keys are set but the langfuse package is not installed."
+            )
+        else:
+            litellm.success_callback = ["langfuse"]
+            litellm.failure_callback = ["langfuse"]
     return litellm
 
 
@@ -122,19 +134,29 @@ def complete(
         if left <= 1:
             raise LimitReached("This took too long.")
         try:
-            reply = litellm.completion(
-                model=settings.AI_MODEL,
-                api_key=settings.AI_API_KEY,
-                api_base=settings.AI_API_BASE,
-                messages=messages,
-                max_tokens=max_tokens,
-                temperature=0.1,
-                timeout=min(settings.AI_REQUEST_TIMEOUT_SECONDS, left),
-                num_retries=0,
-                drop_params=True,
-                **extra,
-            )
-            _save_usage(litellm, org_id, run, reply)
+            from backend.observability import span
+
+            with span(
+                "ai.complete",
+                **{
+                    "ai.model": settings.AI_MODEL,
+                    "ai.attempt": attempt,
+                    "run.id": str(run.pk) if run is not None else "",
+                },
+            ):
+                reply = litellm.completion(
+                    model=settings.AI_MODEL,
+                    api_key=settings.AI_API_KEY,
+                    api_base=settings.AI_API_BASE,
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    temperature=0.1,
+                    timeout=min(settings.AI_REQUEST_TIMEOUT_SECONDS, left),
+                    num_retries=0,
+                    drop_params=True,
+                    **extra,
+                )
+                _save_usage(litellm, org_id, run, reply)
             return reply.choices[0].message
         except litellm.RateLimitError as exc:
             # A waiting time longer than we have means the daily limit is used up.

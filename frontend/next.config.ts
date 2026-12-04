@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // The production container runs the small standalone server.
+  output: "standalone",
   async headers() {
     return [
       {

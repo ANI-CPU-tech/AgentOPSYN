@@ -8,17 +8,26 @@
 
    ```bash
    python3 -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(50))"
+   python3 -c "import secrets; print('DB_PASSWORD=' + secrets.token_urlsafe(24))"
    python3 -c "import base64,os; print('FERNET_KEY=' + base64.urlsafe_b64encode(os.urandom(32)).decode())"
    ```
 
+   Also set `AUDIT_ANCHOR_KEY` to a different long random value when you want
+   the outside audit anchor (recommended, and required by the production file).
+
 4. Add a key from https://console.groq.com as `GROQ_API_KEY`.
-5. Start and create tables:
+5. Link the file where Compose can read it, then start and create tables:
 
    ```bash
+   ln -s backend/.env .env
    docker compose up -d --build
    docker compose exec web python manage.py migrate
    docker compose restart web worker scheduler agent
    ```
+
+   Compose reads `./.env` for the database password; Django reads
+   `backend/.env`. The symlink keeps them one file. On a system without
+   symlinks, copy it and keep both copies in step.
 
 6. Open http://localhost:3000/register.
 
@@ -44,8 +53,9 @@
 |---|---|---|
 | `SECRET_KEY` | Yes | Protects login tokens |
 | `DEBUG` | Local | Must be `False` in production |
-| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | Yes | Database |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | Yes | Database; no sample password is shipped |
 | `FRONTEND_URL`, `BACKEND_URL` | Yes | Public addresses; https in production. MCP sign-in returns to `FRONTEND_URL/connectors/callback` |
+| `PUBLIC_API_URL` | Production website build | Public `https://.../api` address baked into the Next.js image |
 | `ALLOWED_HOSTS` | Production | Backend host names, comma-separated |
 | `CORS_ALLOWED_ORIGINS` | No | Extra allowed website addresses, comma-separated; https only in production |
 | `NUM_PROXIES` | Production | Trusted proxies in front; wrong value weakens request limits |
@@ -59,30 +69,50 @@
 | `AI_MAX_PROMPT_CHARS`, `AI_REQUEST_TIMEOUT_SECONDS` | No | Size and time of one AI call |
 | `AI_RUN_MAX_SECONDS`, `AI_RUN_MAX_TOKENS`, `AI_RUN_MAX_COST_USD`, `AI_RUN_MAX_TOOL_CALLS` | No | Limits per question |
 | `AI_ORG_DAILY_MAX_TOKENS`, `AI_ORG_DAILY_MAX_COST_USD`, `AI_USER_MAX_ACTIVE_RUNS`, `AI_ORG_MAX_ALERT_RUNS_PER_HOUR` | No | Limits per organization or person |
+| `ACTION_MAX_TRIES`, `ACTION_RETRY_DELAYS` | No | Retries for repeatable actions (default 3 tries, 5 s and 15 s waits) |
+| `PAGING_WEBHOOK_URL`, `PAGING_SLACK_WEBHOOK_URL` | Production | Where failed actions and failed undo page (F2 is open) |
+| `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `EMBEDDING_BATCH_SIZE` | No | Search model; defaults are bge-m3 at 1,024 |
+| `KNOWLEDGE_*_CANDIDATES`, `KNOWLEDGE_RRF_K` | No | Hybrid search depth and fusion |
+| `SLACK_BOT_TOKEN` | Slack | Bot token for channel replies |
+| `OTEL_ENABLED`, `OTEL_*` | No | Tracing; install `requirements-otel.txt` first |
+| `LANGFUSE_*` | No | Optional LiteLLM traces |
+| `AUDIT_ANCHOR_DIR`, `AUDIT_ANCHOR_KEY` | Production | Outside tamper anchor for the audit chain |
+| `OPS_ALLOWED_NAMESPACES`, `OPS_ALLOWED_DEPLOYMENTS`, `JIRA_*`, `SLACK_ALLOWED_CHANNELS`, `SLACK_WEBHOOK_URL` | Ops MCP | Allowlists for our own operations server |
 | `HF_TOKEN` | No | Hugging Face downloads |
 
 ## Checks
 
-Use the commands in `../AGENTS.md`. Results from 2026-12-03 are in the table below.
+Use the commands in `../AGENTS.md`. Results from 2026-12-04 are in the table below.
 
 | Check | Result |
 |---|---|
-| Backend tests | 171 pass |
-| Policy tests | 16 pass |
-| Website types and lint | 0 problems |
+| Backend tests | 242 pass |
+| Migration check | No changes detected |
+| Policy tests | 21 pass with OPA 1.23.0 |
+| Website types, lint, build | Pass |
 | `npm audit` | 0 problems |
+| Anonymous security smoke | 10/10 pass |
+| Load test | 300 requests at concurrency 10 passed, p95 0.021 s |
+
+Production setup, backups, restore, and deploy are in [OPERATIONS.md](OPERATIONS.md).
+Search quality can be measured with `python manage.py benchmark_search` where
+the real bge-m3 model is available.
 
 ## Common problems
 
 | Problem | Cause or fix |
 |---|---|
+| Compose says `DB_PASSWORD` is required | Create `backend/.env`, set `DB_PASSWORD`, then `ln -s backend/.env .env` |
 | `type "vector" does not exist` | Database existed before `db-init.sql`; run `CREATE EXTENSION vector;` once in Postgres |
 | `NameError: name 'nn' is not defined` | New AI libraries with PyTorch 2.4.1; rebuild with current `requirements.txt` |
 | Groq `model_not_found` | Model is unavailable; set `AI_MODEL` |
-| First search takes 1–3 minutes | Search model is downloading |
+| First search takes 1–3 minutes | bge-m3 is downloading (about 2 GB) |
+| Search uses keywords only | The embedding worker has not downloaded the model yet; keyword fallback still works |
 | Question stays at "Waiting to start" | `docker compose up -d agent` |
 | "Waiting for the AI service's limit" | Groq's per-minute limit; it continues by itself |
 | "No connected tools could be used" | Sign in, then an admin allows tools with risk 0 |
 | Sign-in says the redirect address is wrong | The address at the provider must exactly match the one under **App details** |
 | Tool call says the policy service is down | `docker compose up -d opa` |
 | `.env` change has no effect | Recreate containers; restart is not enough |
+| Slack says the account is not linked | An admin links the Slack member ID under **Alert addresses and Slack** |
+| `verify_audit` says no anchor file | Set `AUDIT_ANCHOR_DIR`, restart, and check that the volume is writable and backed up |

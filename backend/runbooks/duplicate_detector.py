@@ -25,8 +25,13 @@ def find_duplicate(new_content: str, org_id: str):
     ).select_related("runbook")
 
     for emb in existing_embeddings:
-        existing_vector = np.array(emb.embedding)
+        stored = emb.embedding_v2 if emb.embedding_v2 is not None else emb.embedding
+        if stored is None:
+            continue
+        existing_vector = np.array(stored)
         new_vec = np.array(new_vector)
+        if existing_vector.shape != new_vec.shape:
+            continue
 
         # Cosine similarity
         denom = np.linalg.norm(existing_vector) * np.linalg.norm(new_vec)

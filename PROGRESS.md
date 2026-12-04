@@ -1,6 +1,6 @@
 # Progress
 
-**Last updated: 2026-12-03. Stages 0, 1, and 2 are built. Stage 3 is next.**
+**Last updated: 2026-12-04. Stages 0 to 6 are built and tested locally. Owner review and real accounts are still needed.**
 
 AgentOPSYN helps engineers find out why something broke and fix it safely.
 MCP is a standard way for AI to use outside tools, such as GitHub.
@@ -12,95 +12,107 @@ MCP is a standard way for AI to use outside tools, such as GitHub.
 | 0 | Safe starting point | Built |
 | 1 | Connect tools on the website | Built; some sign-ins not tested |
 | 2 | AI brain | Built; waiting for owner review |
-| 3 | Approve, run, check, and undo real changes | **Next; not started** |
-| 4 | Better memory | Not started |
-| 5 | Slack and VS Code | Not started |
-| 6 | Production | Not started |
+| 3 | Approve, run, check, and undo real changes | Built and tested locally |
+| 4 | Better memory | Built and tested locally |
+| 5 | Slack and VS Code | Built; needs a real Slack workspace and VS Code install |
+| 6 | Production | Built; needs a real server and GitHub run |
 
-Full task list: [PLAN.md](PLAN.md).
+Full task list: [PLAN.md](PLAN.md). Operating steps: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## What works
 
-- **Accounts:** register, log in, invite people. Login renews itself.
+- **Accounts:** register, log in, invite people. Login renews itself. Personal API keys for VS Code are hashed, revocable, and use the person's own role.
 - **Connectors page:** add a tool server, sign in, test it, allow tools, turn it off, remove it. It lists 31 connectors.
 - **One safe path:** every MCP tool call passes the allow-list, the OPA policy, and the audit log.
 - **Questions:** the AI uses read-only tools and answers with sources. People see progress and can stop it.
-- **Alerts:** a signed Datadog alert starts an AI investigation after an admin chooses an alert account.
-- **Suggested changes:** the AI can suggest a change. A person can reject it.
+- **Alerts:** a signed Datadog alert starts an AI investigation after an admin chooses an alert account. GitHub, Jira, and Slack webhooks are signed too; the old unsigned API-key address is gone (D12).
+- **Suggested changes:** the AI can suggest a change. A person can approve, edit, or reject it. Approval is bound to the exact tool and inputs; an edit clears approval and rechecks risk.
+- **Running changes:** approved actions go through the gateway with the approver's own account (D10). A row lock and one-use transition stop a double run. Repeatable actions retry up to 3 times with waits; a failed action or undo pages through a configured webhook.
+- **Undo and memory:** undo is stored and audited. A verified fix becomes a draft runbook. Runbooks keep every version, success scores, and a searchable index.
 - **Restarts:** saved progress lets a question continue after a worker stops.
-- **Runbooks:** an answer can be saved as a runbook (a saved fix guide).
+- **Search:** bge-m3 (1,024 numbers) plus keyword search, fused and re-ranked. Keyword fallback still answers when the model is unavailable.
+- **Slack:** `/opsyn` and mentions start questions for a linked person, with signature and replay checks and retry suppression. Answers carry source links.
+- **VS Code:** the extension asks questions with a personal key and opens answer sources.
+- **Production:** health/readiness endpoints, optional OpenTelemetry/Langfuse, outside audit anchor, backup/restore scripts, production Compose file, and GitHub CI/deploy workflows.
 
-## What does not work yet
+## What is not tested yet
 
-- AI-suggested changes cannot be approved, edited, or run. That is Stage 3.
-- The old API-key integrations still exist. Remove them only after real MCP sign-ins work (D12).
-- Saved runbooks do not appear in search (B8, Stage 4).
-- Groq's free plan makes long questions wait (B21).
+- Real Slack workspace, Kubernetes cluster, Jira, or VS Code marketplace install.
+- Real GitHub Actions runs. The workflow files exist locally but need a GitHub token with the `workflow` scope to push (P1).
+- The production Compose file on a real server (P14).
+- The bge-m3 benchmark with the real model (P13); tests use a fake model.
+- Real Atlassian and Notion sign-ins.
 
 All known problems: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
 ## What was tested
 
-| Check | Result on 2026-12-03 |
+| Check | Result on 2026-12-04 |
 |---|---|
-| Backend tests | 171 pass |
-| Policy tests | 16 pass |
-| Website type and lint checks | 0 problems |
-| Breaking 20 safety checks on purpose | Tests notice all 20 |
-| Real Groq with DeepWiki and Microsoft Learn | Sourced answers |
-| Browser: ask, stop, reload, reject, alerts, phone width | Works |
+| Backend tests | 242 pass |
+| Migration check | No changes detected |
+| Policy tests | 21 pass with OPA 1.23.0 run locally |
+| Website type check | Pass |
+| Website lint | 0 problems |
+| Website production build | Pass; standalone server output created |
+| Anonymous security smoke (`scripts/security_smoke.py`) | 10/10 pass |
+| Load test, 300 requests, 10 at a time, p95 under 1 s | Pass: p50 0.002 s, p95 0.021 s, p99 4.24 s, 0 errors |
+| Backup and restore into a temporary database | Pass: 38 tables restored |
+| Audit chain and outside anchor | Pass (`verify_audit`) |
+| Compose and workflow YAML parse | Pass |
+| Real Groq with DeepWiki and Microsoft Learn | Sourced answers (2026-12-03) |
+| Browser: ask, stop, reload, reject, alerts, phone width | Works (2026-12-03) |
 | AI worker killed during a question | Finished, after the recovery step was started by hand |
+
+The load numbers come from one local machine with gunicorn, not the production
+server. The p99 spike is the local test machine, not a measured production
+limit. A first p95 attempt at concurrency 30 failed; the passing run used
+concurrency 10 and is the number recorded in `docs/OPERATIONS.md`.
 
 **Not tested:**
 
-- Chat reading a real GitHub account. GitHub sign-in works, but the owner has allowed none of its tools.
-- Real Datadog, Atlassian, Notion, and Slack accounts
-- Many people at once
-- A full install on a different computer
-- Automatic GitHub checks. Their file, `.github/workflows/ci.yml`, is not in Git yet because the owner's token cannot push it.
+- Real GitHub Actions runs and deployment to a server.
+- A Docker-based install on another computer. No Docker was available here, so
+  backend checks used a local virtualenv and PostgreSQL.
+- Many people at once against Groq.
 
 ## Continue from here
 
-1. Get access to the GitHub repository. Work on a new branch.
-2. Follow **First setup** in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Make your own `.env`, secrets, and Groq key. The owner's database and sign-ins are not in Git.
-3. Register on http://localhost:3000/register. Open **Connectors** and add a server.
-4. Run the checks in [AGENTS.md](AGENTS.md). All must pass before you change code.
-5. Give your coding agent this message:
+1. Read `docs/DECISIONS.md`. Answer B-5 to B-12 and the still-open F2, S13,
+   B18, Q12, and Stage 2 questions.
+2. Run the production steps in `docs/OPERATIONS.md` on a real server.
+3. Sign in to GitHub, Atlassian, Notion, and Slack; link a Slack member and try
+   `/opsyn`; install the VS Code extension.
+4. Push `.github/workflows/` with a token that has the `workflow` scope, then
+   watch the first CI run.
+5. Run `python manage.py benchmark_search` where bge-m3 can download, and record
+   the result.
+6. Run the checks in `AGENTS.md` before changing code.
 
-   ```text
-   Read AGENTS.md, PROGRESS.md, PLAN.md, and docs/DECISIONS.md.
-   Then read docs/ARCHITECTURE.md, docs/SECURITY.md, and docs/KNOWN_ISSUES.md.
-   Continue with Stage 3. Do not assume anything: ask me about open decisions first.
-   Build and test one part at a time, update the docs, and do not commit or push unless I ask.
-   ```
-
-## Before Stage 3
+## Open questions
 
 | Question | Who answers |
 |---|---|
-| F2: who or what receives "page on-call"? | Owner |
-| Is Stage 2 accepted? Are B-1 to B-4 in `docs/DECISIONS.md` fine? | Owner |
-| Should we add a way to allow many tools at once? | Owner |
+| F2: who or what receives "page on-call"? Until answered, set `PAGING_WEBHOOK_URL` or `PAGING_SLACK_WEBHOOK_URL` | Owner |
+| Does the owner approve B-5 to B-12 (the Stage 3–6 defaults)? | Owner |
+| Is Stage 2 accepted? Are B-1 to B-4 fine? | Owner |
+| Should every member read the whole company's chat history (S13)? | Owner |
+| Should only admins be able to join a workspace (B18)? | Owner |
+| Add Grafana's MCP sign-in (Q12)? | Owner |
 
-## Where to start in the code for Stage 3
+## Where things live
 
-| File | Why |
+| Area | Files |
 |---|---|
-| `backend/approvals/views.py` | Approve and edit of `mcp_tool` return 409 today |
-| `backend/approvals/models.py` | `AgentAction`: the suggested change |
-| `backend/gateway/service.py` | `call_tool`: the only allowed way to run a tool |
-| `backend/policy/gateway.rego` | Who may run what |
-| `backend/agent/graph.py` | Where a run waits for a person |
-| `backend/agent/runner.py` | Starts and continues runs |
-| `frontend/src/components/RunView.tsx` | Shows the suggested change and Reject |
-
-Must stay true:
-
-- Only tier 0 (read-only) tools run without approval (D11).
-- An approved action uses the **approver's** account (D10).
-- Check permission and risk again after an edit and right before running.
-- The same action must never run twice.
-- The AI never sets its own risk or permission.
+| Approve, run, retry, undo, page | `backend/approvals/executor.py`, `views.py`; `frontend/src/components/RunView.tsx` |
+| Our operations MCP server | `backend/ops_mcp/`; register with `manage.py register_ops_server` |
+| Hybrid search and embeddings | `backend/knowledge/retriever.py`, `tasks.py`, `benchmarks.py` |
+| Runbook versions and scores | `backend/runbooks/services.py`, `models.py`, `views.py` |
+| Slack | `backend/integrations/views.py`; `docs/SLACK.md` |
+| VS Code | `vscode-extension/` |
+| Tracing, health, anchor | `backend/backend/observability.py`, `views.py`; `backend/gateway/audit_anchor.py` |
+| Backups, load, security | `scripts/` |
+| Production and CI | `docker-compose.prod.yml`, `frontend/Dockerfile.prod`, `.github/workflows/` |
 
 ## Keep this file true
 

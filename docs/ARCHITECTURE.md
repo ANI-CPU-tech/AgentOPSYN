@@ -3,33 +3,34 @@
 ## Today
 
 ```text
-Website -> Django -> Postgres
+Website / Slack / VS Code -> Django -> Postgres
              |-> Redis -> Celery workers (normal, and "agent" for AI runs)
              |              `-> LangGraph steps -> LiteLLM -> Groq
              |-> MCP gateway -> OPA policy -> connected MCP servers
-             `-> GitHub / Jira / Notion / Slack (old API keys, until D12)
+             `-> signed alerts (no shared API keys)
 ```
 
-**Question:** website → queue → Triage → Investigate → (Plan → Risk check) → Answer → (wait for a person).
+**Question:** website/Slack/VS Code → queue → Triage → Investigate → (Plan → Risk check) → Answer → (wait for a person).
 
 - Plan runs only for an alert or when the person asks for a change.
 - Investigate calls read-only tools with the asker's own sign-in. Alerts use the admin account chosen on the Connectors page.
 - Progress is saved after each step in Postgres. A restarted worker continues. Saved progress is deleted at the end.
 - One worker per run (a Postgres lock). The scheduler re-queues a run that has been silent for 3 minutes; 3 attempts at most.
 - Code builds the source list and removes citations of sources that do not exist.
-- A suggested change is saved for a person. It cannot run before Stage 3.
+- A suggested change is saved for a person. It can run only after approval and a fresh risk check.
 
 | File in `backend/agent/` | Job |
 |---|---|
 | `graph.py` | The steps |
 | `tools.py` | Which tools the AI may see; keeps text small |
+| `guard.py` | Stops hostile text moving between tools (S18) |
 | `llm.py` | The only AI model calls; limits and usage |
 | `runner.py` | Start, run, resume, stop |
 | `alerts.py` | Signed alert to AI run |
 
-**Event:** webhook → duplicate check → (signed Datadog alert: AI run) → database → Celery → text chunks → embeddings.
+**Event:** webhook → signature check → duplicate check → (signed Datadog alert: AI run) → database → Celery → text chunks → embeddings.
 
-**Action:** pending → person approves → direct API call → audit record.
+**Action:** pending → person approves/edits/rejects → fresh policy check → gateway call → verification (up to 3 tries with waits) → audit → undo or page on failure. A verified success becomes a draft runbook.
 
 | Part | Today |
 |---|---|
@@ -38,7 +39,8 @@ Website -> Django -> Postgres
 | Database | Postgres with pgvector 0.5.1 extension |
 | Background work | Celery, Redis, and a scheduler |
 | AI model | Groq `openai/gpt-oss-20b` |
-| Search model | `all-mpnet-base-v2`, 768 numbers per text |
+| Search model | `BAAI/bge-m3`, 1,024 numbers per text (old 768 rows kept) |
+| Tracing | Optional OpenTelemetry and Langfuse |
 
 Versions were seen on 2026-12-03 and are locked.
 
@@ -87,13 +89,14 @@ Triage -> Investigate -> Plan -> Risk check
 
 | Today | Target | Stage |
 |---|---|---|
-| `integrations/views.py`, `handshakes.py`, `tasks.py` | MCP gateway and sign-in | 1 |
-| `IntegrationManager.tsx` | MCP server pages | 1 |
-| Webhooks and adapters | Verified event intake | 1 |
-| `approvals/safety.py` | OPA policy | 1 and 3 |
-| `approvals/executor.py` | Gateway executor, verify, undo | 3 |
-| `knowledge/retriever.py` | Hybrid search | 4 |
-| `runbooks/tasks.py` | Self-improving memory | 4 |
+| `integrations/views.py` signed webhook receiver; old API-key routes removed | MCP gateway and sign-in | 1, 3, D12 |
+| `frontend/src/app/connectors/` | MCP server pages | 1 |
+| `approvals/executor.py` one-use execution, verification, undo, paging | Gateway executor | 3 |
+| `ops_mcp/` reviewed Kubernetes, Jira, and Slack tools | Own MCP server | 3 |
+| `knowledge/retriever.py` vector + keyword + MMR | Hybrid search | 4 |
+| `runbooks/services.py`, `runbooks/versions` | Versioned, scored memory | 4 |
+| `integrations/views.py` Slack commands/events, `vscode-extension/` | More ways to ask | 5 |
+| `backend/observability.py`, `gateway/audit_anchor.py`, `scripts/`, workflows | Production | 6 |
 
 ## Limits that must stay true
 

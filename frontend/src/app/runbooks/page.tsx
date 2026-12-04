@@ -9,12 +9,28 @@ interface Runbook {
   title: string;
   content: string;
   version: number;
+  status: 'draft' | 'published' | 'archived';
+  success_score: number;
+  success_count: number;
+  failure_count: number;
   updated_at: string;
+}
+
+interface SearchResult {
+  runbook_id: string;
+  title: string;
+  content: string;
+  similarity: number | null;
+  rrf: number;
 }
 
 export default function RunbooksPage() {
   const [runbooks, setRunbooks] = useState<Runbook[]>([]);
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<SearchResult[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
 
   useEffect(() => {
     const fetchRunbooks = async () => {
@@ -29,6 +45,29 @@ export default function RunbooksPage() {
 
     fetchRunbooks();
   }, []);
+
+  const search = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const text = query.trim();
+    if (!text) {
+      setResults(null);
+      return;
+    }
+    setSearching(true);
+    setSearchError("");
+    try {
+      const reply = await api<{ results: SearchResult[] }>(
+        '/runbooks/search/',
+        'POST',
+        { query: text },
+      );
+      setResults(reply.results);
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : "Search failed.");
+    } finally {
+      setSearching(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#161722] text-gray-200 p-8 font-sans">
@@ -56,8 +95,45 @@ export default function RunbooksPage() {
           </Link>
         </div>
 
-        {/* Loading State */}
-        {loading ? (
+        {/* Search */}
+        <form onSubmit={search} className="mb-8 flex flex-col sm:flex-row gap-2">
+          <label htmlFor="runbook-search" className="sr-only">Search runbooks</label>
+          <input
+            id="runbook-search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search published runbooks by symptom or tool..."
+            className="flex-1 bg-[#1e2030] border border-gray-700 rounded-lg px-4 py-3 text-sm text-gray-200 placeholder:text-gray-500 focus:outline-none focus:border-rose-500"
+          />
+          <button type="submit" disabled={searching} className="px-5 py-3 bg-rose-600 hover:bg-rose-500 rounded-lg text-sm font-semibold disabled:opacity-50">
+            {searching ? "Searching..." : "Search"}
+          </button>
+          {results !== null && (
+            <button type="button" onClick={() => { setResults(null); setQuery(""); }} className="px-5 py-3 bg-[#1e2030] border border-gray-700 rounded-lg text-sm font-semibold">
+              Clear
+            </button>
+          )}
+        </form>
+        {searchError && <p role="alert" className="mb-6 text-sm text-red-400">{searchError}</p>}
+
+        {results !== null ? (
+          <div className="space-y-4">
+            <p className="text-xs uppercase tracking-widest text-gray-500 font-mono">
+              {results.length} match{results.length === 1 ? "" : "es"} for &ldquo;{query}&rdquo;
+            </p>
+            {results.length === 0 && (
+              <div className="text-center py-16 bg-[#1e2030] rounded-2xl border border-dashed border-gray-700/50">
+                <p className="text-gray-400">No published runbook matches that yet.</p>
+              </div>
+            )}
+            {results.map((result, index) => (
+              <Link key={`${result.runbook_id}-${index}`} href={`/runbooks/${result.runbook_id}`} className="block bg-[#1e2030] border border-gray-700/50 hover:border-rose-500/50 rounded-xl p-5 transition-colors">
+                <h3 className="text-lg font-bold text-white">{result.title || "Untitled runbook"}</h3>
+                <p className="mt-2 text-sm text-gray-400 whitespace-pre-wrap break-words line-clamp-4">{result.content}</p>
+              </Link>
+            ))}
+          </div>
+        ) : loading ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="h-48 bg-[#1e2030] animate-pulse rounded-xl border border-gray-700/50"></div>
@@ -85,9 +161,18 @@ export default function RunbooksPage() {
                   <h3 className="text-xl font-bold text-white group-hover:text-rose-400 transition-colors line-clamp-2">
                     {rb.title}
                   </h3>
-                  <span className="bg-rose-500/10 text-rose-400 text-[10px] uppercase tracking-widest px-2 py-1 rounded-md border border-rose-500/20 font-bold ml-3 shrink-0">
-                    v{rb.version}
-                  </span>
+                  <div className="flex flex-col items-end gap-1 ml-3 shrink-0">
+                    <span className="bg-rose-500/10 text-rose-400 text-[10px] uppercase tracking-widest px-2 py-1 rounded-md border border-rose-500/20 font-bold">
+                      v{rb.version}
+                    </span>
+                    <span className={`text-[10px] uppercase tracking-widest px-2 py-1 rounded-md border font-bold ${
+                      rb.status === 'published'
+                        ? 'bg-green-500/10 text-green-400 border-green-500/20'
+                        : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                    }`}>
+                      {rb.status}
+                    </span>
+                  </div>
                 </div>
                 
                 <p className="text-gray-400 text-sm line-clamp-3 mb-6 font-mono leading-relaxed opacity-80">
@@ -97,6 +182,7 @@ export default function RunbooksPage() {
                 <div className="flex justify-between items-center mt-auto pt-4 border-t border-gray-700/50">
                   <span className="text-[10px] text-gray-500 font-mono uppercase tracking-widest">
                     Updated: {new Date(rb.updated_at).toLocaleDateString(undefined, { dateStyle: 'medium' })}
+                    {' · '}Success {Math.round(rb.success_score * 100)}%
                   </span>
                   <Link href={`/runbooks/${rb.id}`} className="text-rose-400 hover:text-rose-300 text-sm font-bold flex items-center gap-1 transition-colors">
                     Review Doc 

@@ -12,4 +12,9 @@ urlpatterns = [
         views.RunbookVersionsView.as_view(),
         name="runbook-versions",
     ),
+    path(
+        "runbooks/<uuid:pk>/publish/",
+        views.RunbookPublishView.as_view(),
+        name="runbook-publish",
+    ),
 ]

@@ -6,9 +6,18 @@ import data.agentopsyn.gateway
 
 base := {
 	"read_only": false,
-	"user": {"role": "engineer", "org_id": "o1"},
+	"approved": false,
+	"approval": {},
+	"user": {"id": "u1", "role": "engineer", "org_id": "o1"},
 	"server": {"enabled": true, "org_id": "o1"},
 	"tool": {"allowed": true, "status": "reviewed", "risk_tier": 0, "destructive_hint": false},
+}
+
+approval := {
+	"action_id": "a1",
+	"approver_id": "u1",
+	"execution_key": "k1",
+	"exact": true,
 }
 
 with_patch(path, value) := json.patch(base, [{"op": "replace", "path": path, "value": value}])
@@ -44,13 +53,46 @@ test_unknown_role_denied if result(with_patch("/user/role", "root")) == "deny"
 test_empty_denied if result({}) == "deny"
 
 test_missing_fields_denied if {
-	every p in ["/read_only", "/user/role", "/user/org_id", "/server/org_id", "/server/enabled", "/tool/allowed", "/tool/status", "/tool/risk_tier", "/tool/destructive_hint"] {
+	every p in ["/read_only", "/approved", "/user/id", "/user/role", "/user/org_id", "/server/org_id", "/server/enabled", "/tool/allowed", "/tool/status", "/tool/risk_tier", "/tool/destructive_hint"] {
 		result(without(p)) == "deny"
 	}
 }
 
-test_approval_claims_in_input_ignored if {
-	result(object.union(with_patch("/tool/risk_tier", 2), {"approved": true})) == "needs_approval"
+test_approval_without_details_denied if {
+	result(object.union(with_patch("/tool/risk_tier", 2), {"approved": true})) == "deny"
+}
+
+test_exact_approval_allows_a_change if {
+	result(object.union(with_patch("/tool/risk_tier", 2), {"approved": true, "approval": approval})) == "allow"
+}
+
+test_approval_for_someone_else_denied if {
+	result(object.union(with_patch("/tool/risk_tier", 2), {
+		"approved": true,
+		"approval": object.union(approval, {"approver_id": "u2"}),
+	})) == "deny"
+}
+
+test_approval_must_be_exact if {
+	result(object.union(with_patch("/tool/risk_tier", 2), {
+		"approved": true,
+		"approval": object.union(approval, {"exact": false}),
+	})) == "deny"
+}
+
+test_approval_needs_execution_key if {
+	result(object.union(with_patch("/tool/risk_tier", 2), {
+		"approved": true,
+		"approval": object.remove(approval, ["execution_key"]),
+	})) == "deny"
+}
+
+test_read_only_mode_denies_approved_change if {
+	result(object.union(with_patch("/tool/risk_tier", 2), {
+		"read_only": true,
+		"approved": true,
+		"approval": approval,
+	})) == "deny"
 }
 
 test_read_only_mode_allows_reading if result(with_patch("/read_only", true)) == "allow"

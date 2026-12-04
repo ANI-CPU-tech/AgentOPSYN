@@ -25,14 +25,17 @@ Instead of manually digging through dashboards and logs, you can:
 | [Known issues](docs/KNOWN_ISSUES.md) | Bugs and gaps |
 | [API](docs/API.md) | Web endpoints |
 | [Development](docs/DEVELOPMENT.md) | Setup and commands |
+| [Operations](docs/OPERATIONS.md) | Production deploy, backup, restore, and checks |
+| [Slack](docs/SLACK.md) | Slack app setup |
 | [AI agent rules](AGENTS.md) | Rules for coding agents |
 
 ## Today
 
 - **Backend:** Django, Celery, Postgres with pgvector, Redis
 - **Website:** Next.js and TypeScript
-- **AI:** Groq
-- **Tools:** MCP connectors on the website; old API-key integrations will be removed later
+- **AI:** Groq through LiteLLM
+- **Tools:** MCP connectors with per-person sign-in; every call goes through policy and audit
+- **More ways to ask:** Slack and a VS Code extension
 
 ## Start
 
@@ -52,46 +55,14 @@ Follow [Development](docs/DEVELOPMENT.md). Then open:
 
 ---
 
-## Old Integration Tokens Setup
+## Slack and VS Code
 
-These steps are for the old API-key integrations.
-
-### GitHub Token
-
-1. Go to https://github.com/settings/tokens  
-2. Generate a new token  
-3. Select scopes:
-   - repo
-   - workflow
-   - read:org  
-
----
-
-### Notion API Key
-
-1. Go to https://www.notion.so/my-integrations  
-2. Create integration  
-3. Copy internal token  
-4. Share pages with integration  
-
----
-
-### Slack Webhook
-
-The current form needs a webhook address, not a bot token.
-
-1. Go to https://api.slack.com/apps
-2. Create an app
-3. Turn on **Incoming Webhooks**
-4. Add a webhook to a channel and copy its address
-
----
-
-### Jira API Token
-
-1. Go to https://id.atlassian.com/manage-profile/security/api-tokens  
-2. Create token  
-3. Use email and token for authentication
+- **Slack:** admins create a signed Slack webhook address under **Alert
+  addresses and Slack**, then link each Slack member to a person. People ask
+  with `/opsyn why is checkout slow?`. Setup: [docs/SLACK.md](docs/SLACK.md).
+- **VS Code:** create a personal API key under account settings and install the
+  extension from `vscode-extension/`. It uses the same company and role checks
+  as the website.
 
 ---
 

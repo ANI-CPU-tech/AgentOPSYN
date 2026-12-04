@@ -13,7 +13,7 @@ class APIKeyAuthentication(BaseAuthentication):
         key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
         try:
             api_key = APIKey.objects.select_related("user", "org").get(
-                key_hash=key_hash, revoked_at__isnull=True
+                key_hash=key_hash, revoked_at__isnull=True, user__is_active=True
             )
         except APIKey.DoesNotExist:
             raise AuthenticationFailed("Invalid or Revoked APIKey")

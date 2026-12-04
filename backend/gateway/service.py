@@ -188,12 +188,18 @@ def is_read_only(tool) -> bool:
     return tool.risk_tier == 0 and not tool.annotations.get("destructive_hint")
 
 
-def decide(user, tool, read_only=False) -> tuple[str, str]:
+def decide(user, tool, read_only=False, *, approved=False, approval=None):
     server = tool.server
     return policy.decide(
         {
             "read_only": read_only,
-            "user": {"role": user.role, "org_id": str(user.org_id)},
+            "approved": bool(approved),
+            "approval": approval or {},
+            "user": {
+                "id": str(user.pk),
+                "role": user.role,
+                "org_id": str(user.org_id),
+            },
             "server": {
                 "enabled": server.is_enabled,
                 "org_id": str(server.org_id),
@@ -208,13 +214,97 @@ def decide(user, tool, read_only=False) -> tuple[str, str]:
     )
 
 
-def call_tool(user, tool, arguments, *, read_only=False, run=None) -> client.ToolResult:
+def approval_problem(user, tool, arguments, action):
+    """Why an approved action may not run, or None. Code checks the exact pair.
+
+    The policy service is consulted too, but it cannot see the database. This
+    check binds the approval to the approver, the tool version, and the inputs.
+    """
+    if action is None:
+        return "This action has no approval."
+    payload = action.payload or {}
+    if action.org_id != user.org_id or tool.server.org_id != user.org_id:
+        return "This action is not available."
+    if action.approved_by_id != user.pk:
+        return "An action runs with the account of the person who approved it."
+    if action.status not in ("approved", "executing"):
+        return "This action is not approved to run."
+    if action.approved_payload and action.approved_payload != payload:
+        return "The action changed after it was approved."
+    if payload.get("tool_id") != str(tool.pk):
+        return "This action is for a different tool."
+    if payload.get("fingerprint") != tool.fingerprint:
+        return "The tool changed after it was approved."
+    if payload.get("arguments") != arguments:
+        return "The inputs changed after they were approved."
+    if not action.execution_key:
+        return "This action has no one-use execution key."
+    return None
+
+
+def undo_problem(user, tool, arguments, action):
+    """Why the undo of an approved action may not run, or None."""
+    if action is None:
+        return "There is no action to undo."
+    if action.org_id != user.org_id or tool.server.org_id != user.org_id:
+        return "This action is not available."
+    if action.approved_by_id != user.pk:
+        return "An undo runs with the account of the person who approved it."
+    if action.status not in ("executed", "undo_failed"):
+        return "Only an executed action can be undone."
+    if action.undo_status not in ("available", "running", "failed"):
+        return "This action has no undo."
+    payload = action.undo_payload or {}
+    if payload.get("tool_id") != str(tool.pk):
+        return "This undo is for a different tool."
+    if payload.get("arguments") != arguments:
+        return "The undo inputs changed."
+    if not action.execution_key:
+        return "This action has no one-use key."
+    return None
+
+
+def call_tool(
+    user,
+    tool,
+    arguments,
+    *,
+    read_only=False,
+    run=None,
+    approved_action=None,
+    undo_action=None,
+) -> client.ToolResult:
     """`read_only` blocks every tool that can change something, whatever the policy."""
     server = tool.server
     if server.org_id != user.org_id:
         raise NotAllowed("This tool is not available.")
     call_id = uuid.uuid4()
     context = {"run": str(run.id), "trigger": run.trigger} if run else {}
+    approval = None
+    if approved_action is not None and undo_action is not None:
+        raise NotAllowed("An action cannot be both an approval and an undo.")
+    if approved_action is not None:
+        problem = approval_problem(user, tool, arguments, approved_action)
+        if problem:
+            raise NotAllowed(problem)
+        approval = {
+            "action_id": str(approved_action.pk),
+            "approver_id": str(approved_action.approved_by_id),
+            "execution_key": str(approved_action.execution_key),
+            "exact": True,
+        }
+        context["approval"] = str(approved_action.pk)
+    if undo_action is not None:
+        problem = undo_problem(user, tool, arguments, undo_action)
+        if problem:
+            raise NotAllowed(problem)
+        approval = {
+            "action_id": str(undo_action.pk),
+            "approver_id": str(undo_action.approved_by_id),
+            "execution_key": str(undo_action.execution_key),
+            "exact": True,
+        }
+        context["undo"] = str(undo_action.pk)
 
     def log(event, **detail):
         audit.record(event, user, server, tool, call_id, {**context, **detail})
@@ -225,7 +315,13 @@ def call_tool(user, tool, arguments, *, read_only=False, run=None) -> client.Too
         )
         if read_only and not is_read_only(tool):
             raise NotAllowed("Only read-only tools may be used here.")
-        decision, reason = decide(user, tool, read_only)
+        decision, reason = decide(
+            user,
+            tool,
+            read_only,
+            approved=approved_action is not None or undo_action is not None,
+            approval=approval,
+        )
         if decision == "needs_approval":
             raise NeedsApproval(reason)
         if decision != "allow":
@@ -249,7 +345,20 @@ def call_tool(user, tool, arguments, *, read_only=False, run=None) -> client.Too
             )
 
     try:
-        result = client.call_tool(server.url, token, tool.name, arguments, check_tool)
+        from backend.observability import span
+
+        with span(
+            "mcp.call",
+            **{
+                "mcp.server": server.name,
+                "mcp.tool": tool.name,
+                "mcp.risk_tier": tool.risk_tier,
+                "run.id": str(run.id) if run else "",
+            },
+        ):
+            result = client.call_tool(
+                server.url, token, tool.name, arguments, check_tool
+            )
     except GatewayError as exc:
         if changed:
             McpTool.objects.filter(pk=tool.pk, fingerprint=tool.fingerprint).update(

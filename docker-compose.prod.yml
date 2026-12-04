@@ -1,0 +1,196 @@
+# Production-shaped setup. Start it with:
+#   docker compose --env-file backend/.env -f docker-compose.prod.yml up -d --build
+#
+# It expects HTTPS and a reverse proxy in front of ports 8000 and 3000. The
+# database, Redis, and OPA are not published to the host.
+
+x-backend: &backend
+  image: ${BACKEND_IMAGE:-agentopsyn-backend:local}
+  build: ./backend
+  env_file:
+    - ./backend/.env
+  environment:
+    # Keep the tamper anchor outside the database volume.
+    AUDIT_ANCHOR_DIR: /var/lib/agentopsyn/audit
+  volumes:
+    - model_cache:/home/app/.cache/huggingface
+    - audit_anchors:/var/lib/agentopsyn/audit
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    opa:
+      condition: service_started
+
+services:
+  db:
+    image: ankane/pgvector:latest
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-agentopsyn_db}
+      POSTGRES_USER: ${DB_USER:-agentopsyn_user}
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in backend/.env}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -h 127.0.0.1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  opa:
+    image: openpolicyagent/opa:1.23.0
+    restart: unless-stopped
+    command:
+      [
+        "run",
+        "--server",
+        "--addr=0.0.0.0:8181",
+        "--log-level=error",
+        "--disable-telemetry",
+        "/policy/gateway.rego",
+      ]
+    volumes:
+      - ./backend/policy:/policy:ro
+
+  web:
+    <<: *backend
+    command:
+      [
+        "gunicorn",
+        "backend.wsgi:application",
+        "--bind",
+        "0.0.0.0:8000",
+        "--worker-class",
+        "gthread",
+        "--workers",
+        "4",
+        "--threads",
+        "4",
+        "--timeout",
+        "120",
+        "--access-logfile",
+        "-",
+      ]
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "backend", "worker", "-l", "info"]
+
+  agent:
+    <<: *backend
+    command:
+      [
+        "celery",
+        "-A",
+        "backend",
+        "worker",
+        "-l",
+        "info",
+        "-Q",
+        "agent",
+        "-P",
+        "threads",
+        "-c",
+        "4",
+        "-n",
+        "agent@%h",
+      ]
+
+  scheduler:
+    <<: *backend
+    command:
+      [
+        "celery",
+        "-A",
+        "backend",
+        "beat",
+        "-l",
+        "info",
+        "-s",
+        "/tmp/celerybeat-schedule",
+      ]
+
+  # The reviewed operations server. Enable it with --profile ops after setting
+  # OPS_ALLOWED_* and, in Kubernetes, a service account for the token files.
+  ops-mcp:
+    <<: *backend
+    profiles: ["ops"]
+    command: ["python", "-m", "ops_mcp.server"]
+    environment:
+      OPS_MCP_HOST: 0.0.0.0
+      OPS_MCP_PORT: "8000"
+    expose:
+      - "8000"
+
+  # One-off backup and restore helper. Run it with --profile tools:
+  #   docker compose ... --profile tools run --rm backup
+  # It writes host ./backups and can read the audit anchor volume.
+  backup:
+    <<: *backend
+    profiles: ["tools"]
+    restart: "no"
+    command: ["/bin/bash", "/scripts/backup.sh", "/backups"]
+    volumes:
+      - audit_anchors:/var/lib/agentopsyn/audit
+      - ./scripts:/scripts:ro
+      - ./backups:/backups
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-agentopsyn-frontend:local}
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        NEXT_PUBLIC_API_URL: "${PUBLIC_API_URL:?Set PUBLIC_API_URL to the public /api address}"
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      web:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  postgres_data:
+  model_cache:
+  audit_anchors:

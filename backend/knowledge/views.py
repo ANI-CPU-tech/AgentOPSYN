@@ -3,6 +3,8 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 
+import hashlib
+
 from .retriever import semantic_search
 from .tasks import chunk_and_embed
 from .models import Embedding
@@ -45,30 +47,40 @@ class ManualIngestView(APIView):
                 {"detail": "text is required."}, status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Create a synthetic event to hold this manual doc
+        # Create a synthetic event to hold this manual doc. The key is stable,
+        # so a repeated save updates the same document instead of making a copy.
         from integrations.models import Event
 
-        event = Event.objects.create(
-            idempotency_key=f"manual:{label}:{hash(text)}",
-            source="notion",  # treat manual ingests as notion-like docs
-            event_type="manual_ingest",
-            raw_payload={"text": text, "label": label},
-            normalized_payload={
-                "source": "notion",
-                "event_type": "manual_ingest",
-                "title": label,
-                "body": text,
-                "actor": str(request.user.id),
-                "url": "",
-                "timestamp": None,
-                "metadata": {},
-            },
+        key = "manual:" + hashlib.sha256(
+            f"{request.user.org_id}:{label}:{text}".encode()
+        ).hexdigest()
+        event, created = Event.objects.update_or_create(
             org=request.user.org,
+            idempotency_key=key,
+            defaults={
+                "source": "notion",  # treat manual ingests as notion-like docs
+                "event_type": "manual_ingest",
+                "raw_payload": {"text": text, "label": label},
+                "normalized_payload": {
+                    "source": "notion",
+                    "event_type": "manual_ingest",
+                    "title": label,
+                    "body": text,
+                    "actor": str(request.user.id),
+                    "url": "",
+                    "timestamp": None,
+                    "metadata": {},
+                },
+                "embedding_status": "pending",
+            },
         )
 
         chunk_and_embed.delay(event_id=str(event.id), source_type="event")
 
         return Response(
-            {"detail": "Ingestion started.", "event_id": str(event.id)},
+            {
+                "detail": "Updated." if not created else "Ingestion started.",
+                "event_id": str(event.id),
+            },
             status=status.HTTP_202_ACCEPTED,
         )

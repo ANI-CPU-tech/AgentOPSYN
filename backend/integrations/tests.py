@@ -6,15 +6,14 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
-from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from agent.models import AgentRun
 from gateway.models import McpServer
 from .adapters import get_adapter
-from .crypto import decrypt_credential, encrypt_credential
-from .models import Event, Integration, WebhookEndpoint
-from .views import WebhookReceiverView
+from .crypto import encrypt_credential
+from .models import Event, SlackUser, WebhookEndpoint
 from .webhooks import verify_signature
 
 SECRET = "a-test-secret-of-enough-length"
@@ -192,56 +191,52 @@ class AlertIntakeTests(TestCase):
         self.assertEqual(self.send("wrong-secret-value").status_code, 401)
         self.assertFalse(AgentRun.objects.exists())
 
-    def test_old_unsigned_address_does_not(self):
-        view = WebhookReceiverView.as_view(authentication_classes=[])
-        request = APIRequestFactory().post("/", self.alert, format="json")
-        force_authenticate(request, self.admin)
-        self.assertEqual(view(request, source="datadog").status_code, 202)
-        self.assertFalse(AgentRun.objects.exists())
+    def test_old_unsigned_address_does_not_exist(self):
+        self.assertEqual(
+            APIClient().post("/api/webhooks/datadog/", self.alert, format="json").status_code,
+            404,
+        )
 
 
-class IntegrationTests(TestCase):
+class SlackAnswerTests(SimpleTestCase):
+    def test_source_links_are_added_to_the_answer(self):
+        from types import SimpleNamespace
+
+        from .tasks import _slack_answer_text
+
+        run = SimpleNamespace(
+            status="done",
+            answer="It broke [S1].",
+            error="",
+            sources=[
+                {
+                    "label": "GitHub",
+                    "url": "https://github.com/acme/app/pull/1",
+                }
+            ],
+        )
+        text = _slack_answer_text(run)
+        self.assertIn("Sources:", text)
+        self.assertIn("https://github.com/acme/app/pull/1", text)
+
+    def test_no_links_means_no_sources_section(self):
+        from types import SimpleNamespace
+
+        from .tasks import _slack_answer_text
+
+        text = _slack_answer_text(
+            SimpleNamespace(status="done", answer="Done.", error="", sources=[])
+        )
+        self.assertEqual(text, "Done.")
+
+
+class WebhookEndpointTests(TestCase):
     def setUp(self):
         cache.clear()
         org = Organization.objects.create(name="one", slug="one")
         user = User.objects.create_user("a@one.test", "pw", org, role="admin")
         self.api = APIClient()
         self.api.force_authenticate(user)
-
-    def add(self, source, config):
-        return self.api.post(
-            "/api/integrations/", {"source": source, "config": config}, format="json"
-        )
-
-    @mock.patch("integrations.views.sync_notion_pages")
-    @mock.patch("integrations.views.verify_notion", return_value=True)
-    def test_secrets_are_encrypted_and_hidden(self, *_):
-        for source, key in (("notion", "token"), ("datadog", "api_key")):
-            reply = self.add(source, {key: "plain-secret", "workspace": "w"})
-            self.assertEqual(reply.status_code, 201, reply.data)
-            self.assertEqual(reply.data["config"], {"workspace": "w"})
-            saved = Integration.objects.get(source=source).config[key]
-            self.assertNotIn("plain-secret", saved)
-            self.assertEqual(decrypt_credential(saved), "plain-secret")
-        self.assertNotIn("token", str(self.api.get("/api/integrations/").data))
-
-    @mock.patch("integrations.views.sync_notion_pages")
-    @mock.patch("integrations.views.verify_notion", return_value=False)
-    def test_bad_notion_token_is_refused(self, _, sync):
-        self.assertEqual(self.add("notion", {"token": "x"}).status_code, 400)
-        sync.delay.assert_not_called()
-
-    @mock.patch("integrations.views.sync_notion_pages")
-    @mock.patch("integrations.views.verify_notion", return_value=True)
-    def test_notion_update_starts_sync_with_all_inputs(self, _, sync):
-        pk = self.add("notion", {"token": "x"}).data["id"]
-        reply = self.api.put(
-            f"/api/integrations/{pk}/", {"config": {"token": "y"}}, format="json"
-        )
-        self.assertEqual(reply.status_code, 200)
-        self.assertEqual(
-            set(sync.delay.call_args.kwargs), {"integration_id", "org_id"}
-        )
 
     def test_webhook_secret_is_shown_once_and_encrypted(self):
         reply = self.api.post("/api/webhook-endpoints/", {"source": "github"})
@@ -252,3 +247,177 @@ class IntegrationTests(TestCase):
         self.assertEqual(
             self.api.post("/api/webhook-endpoints/", {"source": "slack"}).status_code, 400
         )
+
+
+class SlackCommandTests(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="One", slug="slack-one")
+        self.user = User.objects.create_user(
+            email="eng@one.test", password="pw", org=self.org, role="engineer"
+        )
+        self.endpoint = WebhookEndpoint.objects.create(
+            org=self.org, source="slack", secret=encrypt_credential(SECRET)
+        )
+        self.run = mock.Mock(pk="00000000-0000-0000-0000-000000000001")
+        patcher = mock.patch(
+            "integrations.views.runner.start_question", return_value=self.run
+        )
+        self.start = patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch("integrations.views.post_slack_answer")
+        self.reply = patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch("integrations.views.llm.is_configured", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        SlackUser.objects.create(
+            org=self.org, slack_user_id="U123", user=self.user
+        )
+
+    def post_form(self, fields, secret=SECRET):
+        from urllib.parse import urlencode
+
+        body = urlencode(fields).encode()
+        stamp = str(int(time.time()))
+        signature = "v0=" + hmac.new(
+            secret.encode(), f"v0:{stamp}:".encode() + body, hashlib.sha256
+        ).hexdigest()
+        return APIClient().post(
+            f"/api/webhooks/in/{self.endpoint.id}/",
+            body,
+            content_type="application/x-www-form-urlencoded",
+            HTTP_X_SLACK_REQUEST_TIMESTAMP=stamp,
+            HTTP_X_SLACK_SIGNATURE=signature,
+        )
+
+    def test_linked_person_can_ask(self):
+        reply = self.post_form(
+            {
+                "command": "/opsyn",
+                "text": "why is checkout slow?",
+                "user_id": "U123",
+                "response_url": "https://hooks.slack.test/reply",
+            }
+        )
+        self.assertEqual(reply.status_code, 200)
+        self.start.assert_called_once()
+        self.assertEqual(self.start.call_args.args[2], "slack")
+        self.reply.delay.assert_called_once()
+
+    def test_unlinked_person_is_refused(self):
+        reply = self.post_form(
+            {"command": "/opsyn", "text": "help", "user_id": "U999"}
+        )
+        self.assertEqual(reply.status_code, 403)
+        self.start.assert_not_called()
+
+    def test_bad_signature_cannot_start_work(self):
+        reply = self.post_form(
+            {"command": "/opsyn", "text": "why?", "user_id": "U123"},
+            secret="wrong",
+        )
+        self.assertEqual(reply.status_code, 401)
+        self.start.assert_not_called()
+
+    def test_slack_retry_does_not_start_twice(self):
+        fields = {
+            "command": "/opsyn",
+            "text": "why?",
+            "user_id": "U123",
+            "retry_num": "1",
+        }
+        reply = self.post_form(fields)
+        self.assertEqual(reply.status_code, 200)
+        self.start.assert_not_called()
+
+    def test_slack_retry_header_does_not_start_twice(self):
+        from urllib.parse import urlencode
+
+        body = urlencode(
+            {"command": "/opsyn", "text": "why?", "user_id": "U123"}
+        ).encode()
+        stamp = str(int(time.time()))
+        signature = "v0=" + hmac.new(
+            SECRET.encode(), f"v0:{stamp}:".encode() + body, hashlib.sha256
+        ).hexdigest()
+        reply = APIClient().post(
+            f"/api/webhooks/in/{self.endpoint.id}/",
+            body,
+            content_type="application/x-www-form-urlencoded",
+            HTTP_X_SLACK_REQUEST_TIMESTAMP=stamp,
+            HTTP_X_SLACK_SIGNATURE=signature,
+            HTTP_X_SLACK_RETRY_NUM="1",
+        )
+        self.assertEqual(reply.status_code, 200)
+        self.start.assert_not_called()
+
+    def test_event_mention_posts_in_the_thread(self):
+        payload = {
+            "type": "event_callback",
+            "event": {
+                "type": "app_mention",
+                "user": "U123",
+                "text": "<@U0BOT> why is checkout slow?",
+                "channel": "C1",
+                "ts": "123.456",
+            },
+        }
+        body = json.dumps(payload).encode()
+        stamp = str(int(time.time()))
+        signature = "v0=" + hmac.new(
+            SECRET.encode(), f"v0:{stamp}:".encode() + body, hashlib.sha256
+        ).hexdigest()
+        with mock.patch("integrations.views.post_slack_channel_answer") as notify:
+            reply = APIClient().post(
+                f"/api/webhooks/in/{self.endpoint.id}/",
+                body,
+                content_type="application/json",
+                HTTP_X_SLACK_REQUEST_TIMESTAMP=stamp,
+                HTTP_X_SLACK_SIGNATURE=signature,
+            )
+        self.assertEqual(reply.status_code, 200)
+        self.start.assert_called_once()
+        notify.delay.assert_called_once()
+
+
+class SlackUserAdminTests(TestCase):
+    def setUp(self):
+        self.org = Organization.objects.create(name="One", slug="slack-admin")
+        self.admin = User.objects.create_user(
+            email="admin@one.test", password="pw", org=self.org, role="admin"
+        )
+        self.other = User.objects.create_user(
+            email="eng@one.test", password="pw", org=self.org, role="engineer"
+        )
+
+    def api(self):
+        client = APIClient()
+        client.force_authenticate(self.admin)
+        return client
+
+    def test_admin_links_a_person(self):
+        reply = self.api().post(
+            "/api/slack-users/",
+            {"slack_user_id": "U1", "email": "eng@one.test"},
+            format="json",
+        )
+        self.assertEqual(reply.status_code, 201)
+        self.assertEqual(reply.data["email"], "eng@one.test")
+
+    def test_unknown_email_is_refused(self):
+        reply = self.api().post(
+            "/api/slack-users/",
+            {"slack_user_id": "U1", "email": "nobody@else.test"},
+            format="json",
+        )
+        self.assertEqual(reply.status_code, 404)
+
+    def test_engineer_cannot_manage_links(self):
+        client = APIClient()
+        client.force_authenticate(self.other)
+        reply = client.post(
+            "/api/slack-users/",
+            {"slack_user_id": "U1", "email": "eng@one.test"},
+            format="json",
+        )
+        self.assertEqual(reply.status_code, 403)

@@ -22,16 +22,22 @@ services:
     container_name: agentopsyn_db
     restart: always
     environment:
-      POSTGRES_DB: agentopsyn_db
-      POSTGRES_USER: agentopsyn_user
-      POSTGRES_PASSWORD: strongpassword123
+      POSTGRES_DB: ${DB_NAME:-agentopsyn_db}
+      POSTGRES_USER: ${DB_USER:-agentopsyn_user}
+      # Never ship a sample password. Set DB_PASSWORD in backend/.env and link it
+      # as ./.env so Compose can read it (see docs/DEVELOPMENT.md).
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?Run 'ln -s backend/.env .env' first}"
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agentopsyn_user -d agentopsyn_db -h 127.0.0.1"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB} -h 127.0.0.1",
+        ]
       interval: 3s
       timeout: 3s
       retries: 20

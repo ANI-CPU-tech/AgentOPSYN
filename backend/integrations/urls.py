@@ -18,22 +18,11 @@ urlpatterns = [
         views.WebhookEndpointDetailView.as_view(),
         name="webhook-endpoint-detail",
     ),
-    # Old API-key webhook receiver
+    path("slack-users/", views.SlackUserView.as_view(), name="slack-user-list"),
     path(
-        "webhooks/<str:source>/",
-        views.WebhookReceiverView.as_view(),
-        name="webhook-receiver",
-    ),
-    # Integration management
-    path(
-        "integrations/",
-        views.IntegrationListCreateView.as_view(),
-        name="integration-list",
-    ),
-    path(
-        "integrations/<uuid:pk>/",
-        views.IntegrationDetailView.as_view(),
-        name="integration-detail",
+        "slack-users/<uuid:pk>/",
+        views.SlackUserDetailView.as_view(),
+        name="slack-user-detail",
     ),
     # Events
     path("events/", views.EventListView.as_view(), name="event-list"),

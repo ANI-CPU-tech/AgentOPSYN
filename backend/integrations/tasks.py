@@ -329,3 +329,102 @@ def get_notion_page_text(page_id: str, headers: dict) -> str:
                 text_content.append(text_obj.get("plain_text", ""))
 
     return "\n".join(text_content)
+
+
+def _slack_answer_text(run) -> str:
+    """Plain text for Slack, with links to the sources a person can open."""
+    if run.status == "done":
+        text = (run.answer or "The answer was empty.").strip()
+    elif run.status == "waiting_approval":
+        text = (
+            (run.answer or "").strip()
+            + "\n\nA change is waiting for approval on the AgentOPSYN website."
+        ).strip()
+    else:
+        text = run.error or "The question could not be answered."
+    links = []
+    for source in (run.sources or [])[:8]:
+        url = source.get("url")
+        if url:
+            links.append(f"- {source.get('label', 'Source')}: {url}")
+    if links:
+        text = text[:2500] + "\n\nSources:\n" + "\n".join(links)
+    return text[:3000]
+
+
+def _post_slack(response_url: str, text: str) -> bool:
+    try:
+        reply = requests.post(
+            response_url,
+            json={"response_type": "ephemeral", "text": text},
+            timeout=15,
+        )
+        return reply.status_code < 400
+    except requests.RequestException as exc:
+        logger.warning("Slack reply failed: %s", type(exc).__name__)
+        return False
+
+
+@shared_task
+def post_slack_answer(run_id: str, response_url: str):
+    """Wait for one run, then send its answer back to the Slack command."""
+    from agent.models import AgentRun
+
+    for _ in range(60):
+        run = AgentRun.objects.filter(pk=run_id).first()
+        if run is None:
+            return False
+        if run.status in AgentRun.FINAL or run.status == "waiting_approval":
+            return _post_slack(response_url, _slack_answer_text(run))
+        time.sleep(2)
+    _post_slack(
+        response_url,
+        "This is taking longer than usual. Open AgentOPSYN to see the answer.",
+    )
+    return False
+
+
+@shared_task
+def post_slack_channel_answer(run_id: str, channel: str, thread_ts: str = ""):
+    """Wait for one run, then post its answer in the channel that asked."""
+    from agent.models import AgentRun
+
+    for _ in range(60):
+        run = AgentRun.objects.filter(pk=run_id).first()
+        if run is None:
+            return False
+        if run.status in AgentRun.FINAL or run.status == "waiting_approval":
+            return post_slack_message(channel, _slack_answer_text(run), thread_ts)
+        time.sleep(2)
+    return post_slack_message(
+        channel,
+        "This is taking longer than usual. Open AgentOPSYN to see the answer.",
+        thread_ts,
+    )
+
+
+@shared_task
+def post_slack_message(channel: str, text: str, thread_ts: str = ""):
+    """Post a normal bot message. Used for Events API mentions."""
+    token = getattr(settings, "SLACK_BOT_TOKEN", "")
+    if not token:
+        logger.warning("SLACK_BOT_TOKEN is not set; cannot answer in Slack.")
+        return False
+    body = {"channel": channel, "text": text[:3000]}
+    if thread_ts:
+        body["thread_ts"] = thread_ts
+    try:
+        response = requests.post(
+            "https://slack.com/api/chat.postMessage",
+            json=body,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=15,
+        )
+        data = response.json()
+        if response.status_code >= 400 or not data.get("ok"):
+            logger.warning("Slack refused the message: %s", data.get("error", "unknown"))
+            return False
+        return True
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("Slack message failed: %s", type(exc).__name__)
+        return False

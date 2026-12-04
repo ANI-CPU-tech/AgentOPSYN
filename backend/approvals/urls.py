@@ -22,4 +22,9 @@ urlpatterns = [
         views.ActionStatusView.as_view(),
         name="action-status",
     ),
+    path(
+        "actions/<uuid:pk>/undo/",
+        views.UndoActionView.as_view(),
+        name="action-undo",
+    ),
 ]

@@ -205,10 +205,14 @@ class MeView(APIView):
 
 
 class APIKeyListCreateView(APIView):
-    permission_classes = [IsAdmin]
+    """Anyone may make a personal key for VS Code. It keeps their own role."""
+
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
         keys = APIKey.objects.filter(org=request.user.org).select_related("user")
+        if request.user.role != "admin":
+            keys = keys.filter(user=request.user)
         return Response(APIKeySerializer(keys, many=True).data)
 
     def post(self, request):
@@ -224,12 +228,14 @@ class APIKeyListCreateView(APIView):
 
 
 class APIKeyRevokeView(APIView):
-    permission_classes = [IsAdmin]
+    permission_classes = [IsAuthenticated]
 
     def delete(self, request, pk):
-        try:
-            key = APIKey.objects.get(pk=pk, org=request.user.org)
-        except APIKey.DoesNotExist:
+        keys = APIKey.objects.filter(pk=pk, org=request.user.org)
+        if request.user.role != "admin":
+            keys = keys.filter(user=request.user)
+        key = keys.first()
+        if key is None:
             return Response(
                 {"detail": "API Key not found"}, status=status.HTTP_404_NOT_FOUND
             )

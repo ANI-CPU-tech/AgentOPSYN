@@ -21,10 +21,21 @@ def fake_opa(data):
         or data["user"]["org_id"] != data["server"]["org_id"]
     ):
         return "deny", "denied"
+    if data.get("read_only"):
+        if tool["risk_tier"] != 0 or tool["destructive_hint"]:
+            return "deny", "read only"
+    if data.get("approved"):
+        approval = data.get("approval") or {}
+        if (
+            approval.get("approver_id") != data["user"]["id"]
+            or approval.get("exact") is not True
+            or not approval.get("execution_key")
+            or not approval.get("action_id")
+        ):
+            return "deny", "bad approval"
+        return "allow", "approved"
     if tool["risk_tier"] == 0 and not tool["destructive_hint"]:
         return "allow", "ok"
-    if data["read_only"]:
-        return "deny", "read only"
     return "needs_approval", "approval"
 
 

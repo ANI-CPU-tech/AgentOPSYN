@@ -1,0 +1,42 @@
+{
+  "name": "agentopsyn",
+  "displayName": "AgentOPSYN",
+  "description": "Ask AgentOPSYN about an incident without leaving VS Code.",
+  "version": "0.1.0",
+  "publisher": "agentopsyn",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": [
+    "onCommand:agentopsyn.ask",
+    "onCommand:agentopsyn.setApiKey"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentopsyn.ask",
+        "title": "AgentOPSYN: Ask a question"
+      },
+      {
+        "command": "agentopsyn.setApiKey",
+        "title": "AgentOPSYN: Set API key"
+      }
+    ],
+    "configuration": {
+      "title": "AgentOPSYN",
+      "properties": {
+        "agentopsyn.apiUrl": {
+          "type": "string",
+          "default": "http://localhost:8000/api",
+          "description": "AgentOPSYN API address."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "lint": "node --check extension.js"
+  },
+  "license": "UNLICENSED"
+}

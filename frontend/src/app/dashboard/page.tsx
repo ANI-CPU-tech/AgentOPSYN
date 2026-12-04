@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { errorText, fetchWithAuth, logout } from '../../utils/api';
-import IntegrationsManager from '../../components/IntegrationManager';
 import InviteForm from '@/components/InviteForm';
 import AgentChat from '@/components/AgentChat';
 
@@ -123,12 +122,12 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#161722] flex font-sans overflow-hidden">
+    <div className="min-h-screen bg-[#161722] flex flex-col lg:flex-row font-sans lg:overflow-hidden">
       
       {/* -------------------------------------------------------------------------
           LEFT SIDEBAR: NAVIGATION & TEAMS
       -------------------------------------------------------------------------- */}
-      <div className="w-72 bg-[#1e2030] border-r border-gray-800 flex flex-col h-screen overflow-y-auto">
+      <div className="w-full lg:w-72 bg-[#1e2030] border-r border-gray-800 flex flex-col lg:h-screen lg:overflow-y-auto shrink-0">
         
         {/* Logo Area */}
         <div className="p-6 border-b border-gray-800/50">
@@ -242,7 +241,7 @@ export default function DashboardPage() {
       {/* -------------------------------------------------------------------------
           CENTER COLUMN: AGENT CHAT INTERFACE
       -------------------------------------------------------------------------- */}
-      <div className="flex-1 flex flex-col h-screen bg-[#f8f9fa] relative">
+      <div className="flex-1 flex flex-col min-h-[70vh] lg:h-screen bg-[#f8f9fa] relative min-w-0">
         {/* Render the Agent Chat component full width of this center column */}
         <div className="flex-1 overflow-hidden">
           <AgentChat canDecide={user.role !== 'viewer'} />
@@ -250,10 +249,27 @@ export default function DashboardPage() {
       </div>
 
       {/* -------------------------------------------------------------------------
-          RIGHT SIDEBAR: INTEGRATIONS
+          RIGHT SIDEBAR: CONNECTORS AND SETTINGS
       -------------------------------------------------------------------------- */}
-      <div className="w-80 bg-[#161722] border-l border-gray-800 h-screen overflow-y-auto p-4 hidden lg:block">
-        <IntegrationsManager />
+      <div className="w-80 bg-[#161722] border-l border-gray-800 h-screen overflow-y-auto p-4 hidden lg:block shrink-0">
+        <h2 className="text-xs font-mono text-gray-500 uppercase tracking-widest mb-3">Workspace</h2>
+        <p className="text-sm text-gray-400 leading-relaxed">
+          Tools, sign-ins, and alert addresses now live on their own pages. Every
+          action still goes through the same approval and audit path.
+        </p>
+        <div className="mt-4 space-y-2">
+          <Link href="/connectors" className="block px-4 py-3 bg-[#1e2030] hover:bg-[#25283a] border border-gray-700/50 rounded-lg text-sm text-gray-200 transition-colors">
+            MCP connectors
+          </Link>
+          {user.role === 'admin' && (
+            <Link href="/settings/webhooks" className="block px-4 py-3 bg-[#1e2030] hover:bg-[#25283a] border border-gray-700/50 rounded-lg text-sm text-gray-200 transition-colors">
+              Alert addresses and Slack
+            </Link>
+          )}
+          <Link href="/runbooks" className="block px-4 py-3 bg-[#1e2030] hover:bg-[#25283a] border border-gray-700/50 rounded-lg text-sm text-gray-200 transition-colors">
+            Runbooks
+          </Link>
+        </div>
       </div>
 
     </div>

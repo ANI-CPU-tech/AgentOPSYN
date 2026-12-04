@@ -13,9 +13,19 @@ class AgentAction(models.Model):
     STATUS_CHOICES = [
         ("pending", "Pending"),
         ("approved", "Approved"),
+        ("executing", "Executing"),
         ("rejected", "Rejected"),
         ("executed", "Executed"),
         ("failed", "Failed"),
+        ("undone", "Undone"),
+        ("undo_failed", "Undo failed"),
+    ]
+    UNDO_CHOICES = [
+        ("not_supported", "No undo"),
+        ("available", "Available"),
+        ("running", "Undo running"),
+        ("succeeded", "Undone"),
+        ("failed", "Undo failed"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -60,12 +70,42 @@ class AgentAction(models.Model):
         related_name="approved_actions",
     )
     approved_at = models.DateTimeField(null=True, blank=True)
+    # The exact payload the approver saw. An edit after approval must not run.
+    approved_payload = models.JSONField(default=dict, blank=True)
+    # One use only. The database and the executor both check it.
+    execution_key = models.UUIDField(null=True, blank=True, unique=True)
+    execution_started_at = models.DateTimeField(null=True, blank=True)
     executed_at = models.DateTimeField(null=True, blank=True)
     execution_result = models.JSONField(default=dict)  # output of the action
+    verification = models.JSONField(default=dict, blank=True)
+    verified_at = models.DateTimeField(null=True, blank=True)
     rejection_reason = models.TextField(blank=True)
     retry_count = models.IntegerField(default=0)
 
+    # What can reverse this action, and what happened when we tried.
+    undo_status = models.CharField(
+        max_length=20, choices=UNDO_CHOICES, default="not_supported"
+    )
+    undo_payload = models.JSONField(default=dict, blank=True)
+    undo_result = models.JSONField(default=dict, blank=True)
+    undo_attempted_at = models.DateTimeField(null=True, blank=True)
+
+    # Set when a verified fix becomes a draft runbook, or when an action came
+    # from a published runbook.
+    runbook = models.ForeignKey(
+        "runbooks.Runbook",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="actions",
+    )
+
+    # Paging is a setting because F2 is still open.
+    paged_at = models.DateTimeField(null=True, blank=True)
+    page_result = models.JSONField(default=dict, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
