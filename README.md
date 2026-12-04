@@ -8,6 +8,12 @@ Instead of manually digging through dashboards and logs, you can:
 - Get contextual answers across systems
 - Automate repetitive developer workflows
 
+## Status
+
+All six stages are built and tested locally. Owner review and real accounts are
+still needed before production use. See [Progress](PROGRESS.md) and
+[Plan](PLAN.md).
+
 ![Dashboard](assets/Dashboard.jpeg)
 
 ---
@@ -20,6 +26,7 @@ Instead of manually digging through dashboards and logs, you can:
 | [Plan](PLAN.md) | Work order and progress |
 | [Decisions](docs/DECISIONS.md) | Answers and open questions |
 | [Architecture](docs/ARCHITECTURE.md) | Current and target design |
+| [Architecture diagram](assets/architecture.png) | Target design |
 | [MCP](docs/MCP.md) | Tool gateway design |
 | [Security](docs/SECURITY.md) | Safety rules |
 | [Known issues](docs/KNOWN_ISSUES.md) | Bugs and gaps |
