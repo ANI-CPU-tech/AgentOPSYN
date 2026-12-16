@@ -25,15 +25,27 @@
 | D17 | F3: local now, online later; public addresses are settings | 2026-12-02 |
 | D18 | F4: keep all data; add migrations on top | 2026-12-02 |
 | D19 | Tool approval in the chat: when the AI needs a tool that is not allowed, the chat asks. Any signed-in person may approve for themselves. "Allow once" covers that one call; "Always allow" is saved **for that person only** and makes a read-only tool risk 0 for them. Tools that change things can be approved in the chat too, but every run still shows the exact inputs and needs a click. Admins keep company-wide control on Connectors. Built 2026-12-09: a tool counts as read-only when its server marks it `readOnlyHint` and not `destructiveHint`; an admin turning a reviewed tool off blocks it for everyone; a tool that changed since it was approved asks again; alerts use only admin-allowed tools, because nobody is there to answer. | 2026-12-09 |
-
 | D20 | The product is now called **RunWISE** (written exactly so). Every name people can see changes, short forms like "OPSYN" included: the website, the AI's name for itself, Slack and VS Code text, connector notes, the OAuth app name, and docs. Internal identifiers stay so nothing breaks and no data or sessions are lost: database and container names, the refresh cookie, the OPA package, the `X-AgentOPSYN-Token` webhook header, the `/opsyn` Slack command (`/agentopsyn` still works too), and the VS Code extension and setting ids | 2026-12-13 |
 | D21 | New website look, inspired by LatchVerify but its own: teal and slate colors; a light theme, a dark theme, and "system", switched from the header; an original pixel-art coastline with a lighthouse behind the content; Geist for text and JetBrains Mono for headings and code | 2026-12-13 |
 | D22 | One app shell with a sidebar (Overview, Ask, Approvals, Alerts, Connectors, Runbooks, Settings) and an Overview home page that uses only existing endpoints | 2026-12-13 |
 | D23 | Add screens for features the backend already had: an Approvals queue, personal API keys, invite management, and an admin-only Team settings page | 2026-12-13 |
+| D24 | Name (confirms D20): the product is **RunWISE**, written exactly so. Internal ids stay (database and container names, cookie, `/opsyn`, `X-AgentOPSYN-Token`, VS Code ids). The GitHub repository keeps its name | 2026-12-17 |
+| D25 | The builder may commit locally on a new branch, at least once per phase. No push | 2026-12-17 |
+| D26 | B31: the default AI model is `groq/openai/gpt-oss-120b`. It stays a setting (`AI_MODEL`) and is in `.env.example` | 2026-12-17 |
+| D27 | B-3: keep the per-question cost limit. The daily company limit is easy to change (a setting), and the website shows usage | 2026-12-17 |
+| D28 | B18: any member may pick their own team from a list. Only admins create teams. Admins can also set anyone's team. Replaces B-12 for B18 | 2026-12-17 |
+| D29 | S13: people see only their own chat history (confirms B-1) | 2026-12-17 |
+| D30 | S15: logout ends the login token at once | 2026-12-17 |
+| D31 | S18: copied or suspicious text is shown to the approver with a warning and its source, instead of dropping the whole suggestion. Control characters and text that looks like instructions to the AI are still blocked | 2026-12-17 |
+| D32 | B30: Undo is allowed when the tool ran, even if the check failed | 2026-12-17 |
+| D33 | F2: paging goes to one webhook from settings (`PAGING_WEBHOOK_URL`). If none is set, the screen says that nobody was paged | 2026-12-17 |
+| D34 | Q12: do not add Grafana now (D14 stays) | 2026-12-17 |
+| D35 | S19, S20: remove the old API-key code that nothing calls. Do not delete stored rows or tokens; list them and wait for the owner | 2026-12-17 |
+| D36 | B-1 to B-12 are approved, except where D26 to D35 differ | 2026-12-17 |
 
-## Set by the builder, for owner review
+## Set by the builder, approved by the owner on 2026-12-17 (D36)
 
-These were needed for later stages. They are safe defaults, not owner decisions.
+These were needed for later stages. D26 to D35 change B-3, B-5, and B-12.
 
 | ID | Choice | Why |
 |---|---|---|
@@ -54,14 +66,7 @@ D7 explains "users" in D2: anyone may connect, but only admins add.
 
 ## Open questions
 
-| ID | Question | Needed by |
-|---|---|---|
-| F2 | Who or what receives "page on-call"? Until answered, set `PAGING_WEBHOOK_URL` or `PAGING_SLACK_WEBHOOK_URL` (B-5) | Before production |
-| S13 | Should every member read the whole company's chat history? Until answered: no (B-1/B-12) | Before production |
-| B18 | Should only admins be able to join a workspace? Until answered: yes (B-12) | Before production |
-| Q12 | Grafana Cloud does offer standard MCP sign-in at `https://mcp.grafana.com/mcp`. Our earlier note said Grafana did not. Add it? (Changes D14) | Any time |
-| — | Is Stage 2 accepted? Are B-1 to B-4 fine? | Before owner sign-off |
-| — | Does the owner approve B-5 to B-12, the Stage 3–6 defaults? | Before production |
+None. F2, S13, B18, Q12, and the B-1 to B-12 review were answered on 2026-12-17 (D26 to D36).
 
 ## Conflicts in the diagram
 

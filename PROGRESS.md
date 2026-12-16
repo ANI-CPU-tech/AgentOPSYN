@@ -1,9 +1,100 @@
 # Progress
 
-**Last updated: 2026-12-13. Stages 0 to 6 are built and tested locally. Owner review and real accounts are still needed.**
+**Last updated: 2026-12-17. Stages 0 to 6 are built. The end-to-end fix below is in progress on `fix/end-to-end`.**
 
 RunWISE helps engineers find out why something broke and fix it safely.
 MCP is a standard way for AI to use outside tools, such as GitHub.
+
+## End-to-end fix (branch `fix/end-to-end`, started 2026-12-17)
+
+The owner's audit of `main` at `9ca326a` listed problems that stop a real person
+from signing up, connecting GitHub, asking, approving, and trusting the screen.
+The owner's answers are D24 to D36 in `docs/DECISIONS.md`. Work goes phase by
+phase, with one local commit per phase at least. Nothing is pushed.
+
+### Phase 0 results
+
+- Backup before any change: `backups/agentopsyn_db-pre-e2e-20261216T184439Z.dump`
+  (319 KB, 357 entries, 41 tables with data; `pg_restore -l` reads it).
+- **Why the database was empty on 2026-12-09:** the shell history shows
+  `docker compose down -v` typed in this folder at 2026-12-09 10:10 (+05:30).
+  `docker compose up -d --build` then made a new, empty `agentopsyn_postgres_data`
+  volume (created 11:04 the same day). No script or doc ran it; the Compose
+  project name and volume name were unchanged.
+- **Daily backup:** a `backup` service in `docker-compose.yml` dumps the database
+  into `./backups` once a day and keeps the newest 14. `scripts/backup.sh` failed
+  after every dump when no audit anchor files existed (`ls` of an empty glob under
+  `pipefail`); fixed, and it now rotates only its own dated files.
+- CI on GitHub (public API, `gh` is not installed): run 49866939561 for `9ca326a`
+  passed on 2026-12-16; 3 runs in total, all passed.
+- Baseline on `9ca326a`, Docker on the owner's machine: 288 backend tests pass,
+  OPA 31/31, `check` and `makemigrations --check` clean, `tsc` clean, lint 0
+  problems, contrast pass.
+
+### Item table
+
+Status: **fixed** (with its test), **open**, or **not fixed** (with why).
+Proof: **live** (real services), **stand-ins** (real services, fake AI model,
+search model, or tool server), **unit** (Django test with fakes), **not tested**.
+
+| Item | What | Status | Test | Proof |
+|---|---|---|---|---|
+| 0.1 | Back up the database | fixed | `pg_restore -l` on the dump | live |
+| 0.2 | Cause of the 2026-12-09 empty database; daily backup | fixed | backup service wrote a dump | live |
+| 0.4 | CI results | checked | GitHub run 49866939561 passed | live |
+| 1.1 | Embedded document breaks every question | open | | |
+| 1.2 | Keyword match crashes the question | open | | |
+| 1.3 | Keyword search finds nothing for normal questions | open | | |
+| 1.4 | Failed Triage ends the run | open | | |
+| 1.5 | Null fix misses enum and anyOf inputs | open | | |
+| 1.6 | Long answers come back empty | open | | |
+| 1.7 | The AI sees too little of each result | open | | |
+| 1.8 | Nothing says the AI worker is down | open | | |
+| 1.9 | Follow-up questions have no memory | open | | |
+| 1.10 | Question from Overview can vanish | open | | |
+| 1.11 | Lost queue message: document never searchable | open | | |
+| 1.12 | Groq limits: countdown, fewer calls, usage | open | | |
+| 2.1 | Change sent three times after a slow reply | open | | |
+| 2.2 | Undo refused after a failed check | open | | |
+| 2.3 | Approved action stuck for ever; false "running" | open | | |
+| 2.4 | Screen says someone was paged when nobody was | open | | |
+| 2.5 | Useful suggestions dropped by the guard | open | | |
+| 2.6 | Unchecked actions become "Fix" runbooks; drafts public | open | | |
+| 2.7 | Similar answer overwrites a published runbook | open | | |
+| 2.8 | Rollback target not shown | open | | |
+| 2.9 | Check holds a worker for 5 minutes | open | | |
+| 2.10 | Run waiting for a change cannot be stopped | open | | |
+| 2.11 | Answer not updated after the change runs | open | | |
+| 3.1 | Tools without a read-only label are invisible | open | | |
+| 3.2 | Bulk tool review | open | | |
+| 3.3 | New connectors have no tools until "Load tools" | open | | |
+| 3.4 | One person can switch a tool off for everyone | open | | |
+| 3.5 | Slow tools cut off at 20 s | open | | |
+| 3.6 | Permission request never ends | open | | |
+| 3.7 | Slack and VS Code wrong message on tool permission | open | | |
+| 3.8 | Every call downloads the full tool list | open | | |
+| 4.1 | Manage people, passwords, reset | open | | |
+| 4.2 | Teams: duplicate 500; members cannot choose | open | | |
+| 4.3 | VS Code sources, cancelled runs, changes | open | | |
+| 4.4 | Slack: 403/429, help text, channel messages, privacy | open | | |
+| 4.5 | Alerts text, Datadog payload, test alert | open | | |
+| 4.6 | Knowledge: duplicates, viewers, documents page | open | | |
+| 4.7 | Bad input returns 500 | open | | |
+| 4.8 | Logout keeps the token working | open | | |
+| 5.1 | Get started checklist | open | | |
+| 5.2 | Time used and what a run waits for | open | | |
+| 5.3 | Formatted answers, clickable sources | open | | |
+| 5.4 | Every failed run has a reason and Try again | open | | |
+| 5.5 | Chat and Approvals update when others decide | open | | |
+| 5.6 | Example questions that work | open | | |
+| 5.7 | Keyboard, widths, three browsers | open | | |
+| 6.1 | Production site cannot start (health check) | open | | |
+| 6.2 | One embedding service | open | | |
+| 6.3 | Pin the database image | open | | |
+| 6.4 | Node, fonts, STATIC_ROOT, readiness | open | | |
+| 6.5 | Production Compose behind HTTPS; CI locally | open | | |
+| 6.6 | Remove dead code | open | | |
+| 7 | End-to-end test with real services | open | | |
 
 ## Where we are
 
