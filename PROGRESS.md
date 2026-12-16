@@ -1,8 +1,8 @@
 # Progress
 
-**Last updated: 2026-12-04. Stages 0 to 6 are built and tested locally. Owner review and real accounts are still needed.**
+**Last updated: 2026-12-13. Stages 0 to 6 are built and tested locally. Owner review and real accounts are still needed.**
 
-AgentOPSYN helps engineers find out why something broke and fix it safely.
+RunWISE helps engineers find out why something broke and fix it safely.
 MCP is a standard way for AI to use outside tools, such as GitHub.
 
 ## Where we are
@@ -21,6 +21,7 @@ Full task list: [PLAN.md](PLAN.md). Operating steps: [docs/OPERATIONS.md](docs/O
 
 ## What works
 
+- **Website (RunWISE, D20 to D23):** sidebar shell with Overview, Ask, Approvals, Alerts, Connectors, Runbooks, and Settings (API keys, Team and invites, Alerts and Slack). Light, dark, and system themes with no flash on load. All text passes a WCAG AA contrast check in both themes.
 - **Accounts:** register, log in, invite people. Login renews itself. Personal API keys for VS Code are hashed, revocable, and use the person's own role.
 - **Connectors page:** add a tool server, sign in, test it, allow tools, turn it off, remove it. It lists 31 connectors.
 - **One safe path:** every MCP tool call passes the allow-list, the OPA policy, and the audit log.
@@ -76,6 +77,52 @@ concurrency 10 and is the number recorded in `docs/OPERATIONS.md`.
   backend checks used a local virtualenv and PostgreSQL.
 - Many people at once against Groq.
 
+## Checked on 2026-12-13 (Docker, owner's machine)
+
+Website redesign and the RunWISE rename (D20 to D23).
+
+| Check | Result |
+|---|---|
+| `manage.py test` | 288 passed |
+| OPA tests | 31/31 |
+| `check`, `makemigrations --check` | Clean |
+| `tsc`, lint | Clean; lint 0 problems |
+| `npm run check:contrast` | Pass, both themes |
+| `next build` (copy of the app inside the container) | Pass, 17 routes |
+| Browser, headless Chromium, throwaway workspace | Register, every page in light and dark, 404 page, create and turn off an API key, invite code, create and join a team, Connectors tabs, header theme switch, sign out: all work. No horizontal scrolling at 1366 px or 390 px. No console errors except the expected 404 |
+
+**Not checked:** the website in Firefox or Safari, a screen reader, a real
+connector sign-in after the redesign, and approving an action from the new
+Approvals page (no pending action existed). The smoke test left one workspace
+named "UI smoke ..." in the local database.
+
+## Checked on 2026-12-09 (Docker, owner's machine)
+
+D19, tool approval in the chat, is built.
+
+| Check | Result |
+|---|---|
+| `manage.py test` | 268 passed (13 new in `agent.tests.ChatToolPermissionTests`) |
+| OPA tests | 31/31 (10 new) |
+| `tsc`, lint, `check`, `makemigrations --check` | Clean |
+| Live: "What GitHub account is logged in right now?" with no GitHub tool allowed | Run paused at `waiting_approval` with a pending `get_me` request. **Not checked:** clicking the card and the resumed answer (the owner must click) |
+
+The database volume was found empty on 2026-12-09 and was restored from `backups/pre-migrate-20261208T160908Z.dump`.
+
+## Checked on 2026-12-08 (Docker, owner's machine)
+
+| Check | Result |
+|---|---|
+| Backend tests | 254 pass |
+| Policy tests, migration check, types, lint | Pass; lint 0 problems |
+| Live API walk-through, throwaway company | Register, invite, login renewal, DeepWiki connector, tool review, direct tool call, question with sources, private history, knowledge ingest and search, runbook create/publish/edit/versions/search, company isolation, VS Code key: all pass |
+| Live approve, run, check, undo | Our operations MCP server against a fake Kubernetes with an 8 s rollout: scale and restart approved by an engineer, checked after the rollout, scale undone |
+| Live signed Datadog alert | Wrong token refused, repeat skipped, investigation done with the alert account |
+| Website pages | Dashboard, Connectors, Alerts, Runbooks, Alert addresses load with real data |
+
+Fixes from this check are in `docs/KNOWN_ISSUES.md` (B24 to B29). Not tested:
+real Slack, real Kubernetes, Jira, the production file on a server.
+
 ## Continue from here
 
 1. Read `docs/DECISIONS.md`. Answer B-5 to B-12 and the still-open F2, S13,
@@ -104,7 +151,8 @@ concurrency 10 and is the number recorded in `docs/OPERATIONS.md`.
 
 | Area | Files |
 |---|---|
-| Approve, run, retry, undo, page | `backend/approvals/executor.py`, `views.py`; `frontend/src/components/RunView.tsx` |
+| Approve, run, retry, undo, page | `backend/approvals/executor.py`, `views.py`; `frontend/src/components/RunView.tsx`, `frontend/src/app/(app)/approvals/` |
+| Website look and shell | `frontend/src/app/globals.css` (theme tokens), `components/ui.tsx`, `AppShell.tsx`, `Scene.tsx`, `lib/theme.ts`, `lib/session.tsx`, `scripts/check-contrast.mjs` |
 | Our operations MCP server | `backend/ops_mcp/`; register with `manage.py register_ops_server` |
 | Hybrid search and embeddings | `backend/knowledge/retriever.py`, `tasks.py`, `benchmarks.py` |
 | Runbook versions and scores | `backend/runbooks/services.py`, `models.py`, `views.py` |

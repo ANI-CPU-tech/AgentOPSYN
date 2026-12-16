@@ -1,8 +1,8 @@
 # Slack app
 
-People can ask AgentOPSYN with `/opsyn <question>` or by mentioning the bot in a
+People can ask RunWISE with `/opsyn <question>` or by mentioning the bot in a
 channel. Slack requests are checked with the app's signing secret, and each
-Slack member is linked to one AgentOPSYN person. The person's own role and tool
+Slack member is linked to one RunWISE person. The person's own role and tool
 sign-ins are used, so a viewer cannot approve a change just because they asked
 in Slack.
 
@@ -13,19 +13,19 @@ Use a Slack app manifest (replace the two addresses):
 ```json
 {
   "display_information": {
-    "name": "AgentOPSYN",
+    "name": "RunWISE",
     "description": "Ask why something broke without leaving Slack."
   },
   "features": {
     "bot_user": {
-      "display_name": "AgentOPSYN",
+      "display_name": "RunWISE",
       "always_online": true
     },
     "slash_commands": [
       {
         "command": "/opsyn",
         "url": "https://api.example.com/api/webhooks/in/ENDPOINT_ID/",
-        "description": "Ask AgentOPSYN about an incident",
+        "description": "Ask RunWISE about an incident",
         "usage_hint": "why is checkout slow?",
         "should_escape": false
       }
@@ -48,8 +48,8 @@ Use a Slack app manifest (replace the two addresses):
 }
 ```
 
-`ENDPOINT_ID` is the id from the AgentOPSYN webhook endpoint, not the Slack app
-id. Create it first: **Alert addresses and Slack** → source **Slack** → paste
+`ENDPOINT_ID` is the id from the RunWISE webhook endpoint, not the Slack app
+id. Create it first: **Settings → Alerts and Slack** → provider **Slack** → paste
 the app's **Signing Secret**. The page shows the exact URL to use.
 
 Set `SLACK_BOT_TOKEN` (the `xoxb-...` bot token) in `backend/.env` so replies
@@ -58,9 +58,9 @@ not need the bot token.
 
 ## 2. Link people
 
-1. Open **Alert addresses and Slack** as an admin.
+1. Open **Settings → Alerts and Slack** as an admin.
 2. Find the member's Slack ID (profile → more → copy member ID, starts with `U`).
-3. Enter that ID and the person's AgentOPSYN email; click **Link**.
+3. Enter that ID and the person's RunWISE email; click **Link**.
 
 Only linked, active people can ask. Unlinked people get a private message that
 tells them to ask an admin. Removing a link takes effect on the next request.
@@ -70,7 +70,7 @@ tells them to ask an admin. Removing a link takes effect on the next request.
 | Request | What happens |
 |---|---|
 | `/opsyn why is checkout slow?` | Starts a question for the linked person; the answer is posted through `response_url` |
-| `@AgentOPSYN why is checkout slow?` | Starts the same question and posts the answer in the thread |
+| `@RunWISE why is checkout slow?` | Starts the same question and posts the answer in the thread |
 | Retry header `X-Slack-Retry-Num` | Ignored; the first request already started the work |
 | `url_verification` | Answered only after the signature check passes |
 

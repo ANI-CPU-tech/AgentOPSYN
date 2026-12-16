@@ -24,6 +24,12 @@
 | D16 | F1: use GitHub, Atlassian (Jira), Notion, and Slack. Add a Connectors tab with many more developer tools | 2026-12-02 |
 | D17 | F3: local now, online later; public addresses are settings | 2026-12-02 |
 | D18 | F4: keep all data; add migrations on top | 2026-12-02 |
+| D19 | Tool approval in the chat: when the AI needs a tool that is not allowed, the chat asks. Any signed-in person may approve for themselves. "Allow once" covers that one call; "Always allow" is saved **for that person only** and makes a read-only tool risk 0 for them. Tools that change things can be approved in the chat too, but every run still shows the exact inputs and needs a click. Admins keep company-wide control on Connectors. Built 2026-12-09: a tool counts as read-only when its server marks it `readOnlyHint` and not `destructiveHint`; an admin turning a reviewed tool off blocks it for everyone; a tool that changed since it was approved asks again; alerts use only admin-allowed tools, because nobody is there to answer. | 2026-12-09 |
+
+| D20 | The product is now called **RunWISE** (written exactly so). Every name people can see changes, short forms like "OPSYN" included: the website, the AI's name for itself, Slack and VS Code text, connector notes, the OAuth app name, and docs. Internal identifiers stay so nothing breaks and no data or sessions are lost: database and container names, the refresh cookie, the OPA package, the `X-AgentOPSYN-Token` webhook header, the `/opsyn` Slack command (`/agentopsyn` still works too), and the VS Code extension and setting ids | 2026-12-13 |
+| D21 | New website look, inspired by LatchVerify but its own: teal and slate colors; a light theme, a dark theme, and "system", switched from the header; an original pixel-art coastline with a lighthouse behind the content; Geist for text and JetBrains Mono for headings and code | 2026-12-13 |
+| D22 | One app shell with a sidebar (Overview, Ask, Approvals, Alerts, Connectors, Runbooks, Settings) and an Overview home page that uses only existing endpoints | 2026-12-13 |
+| D23 | Add screens for features the backend already had: an Approvals queue, personal API keys, invite management, and an admin-only Team settings page | 2026-12-13 |
 
 ## Set by the builder, for owner review
 

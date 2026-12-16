@@ -1,6 +1,6 @@
-# AgentOPSYN: rules for AI agents
+# RunWISE: rules for AI agents
 
-AgentOPSYN helps engineers find out why something broke and fix it safely. It is moving from shared API keys to MCP (Model Context Protocol, a standard way for AI to use outside tools).
+RunWISE helps engineers find out why something broke and fix it safely. It is moving from shared API keys to MCP (Model Context Protocol, a standard way for AI to use outside tools).
 
 ## Read first
 
@@ -63,6 +63,7 @@ docker compose exec -T web python manage.py test --noinput
 docker run --rm -v "$PWD/backend/policy:/policy:ro" openpolicyagent/opa:1.23.0 test /policy
 docker compose exec -T frontend npx tsc --noEmit
 docker compose exec -T frontend npm run lint
+docker compose exec -T frontend npm run check:contrast
 ```
 
 Lint has **0 problems**; keep it that way. Add tests for new logic.

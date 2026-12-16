@@ -36,6 +36,7 @@
 | Job | Command |
 |---|---|
 | Start | `docker compose up -d` |
+| After `git pull` | `docker compose up -d --build`, then `docker compose exec web python manage.py migrate`, then `docker compose restart web worker scheduler agent`. Without `migrate`, the worker fails with `column ... does not exist` |
 | Stop, keep data | `docker compose down` |
 | Logs | `docker compose logs -f` |
 | Apply `.env` change | `docker compose up -d --force-recreate web worker scheduler agent` |
@@ -70,6 +71,7 @@
 | `AI_RUN_MAX_SECONDS`, `AI_RUN_MAX_TOKENS`, `AI_RUN_MAX_COST_USD`, `AI_RUN_MAX_TOOL_CALLS` | No | Limits per question |
 | `AI_ORG_DAILY_MAX_TOKENS`, `AI_ORG_DAILY_MAX_COST_USD`, `AI_USER_MAX_ACTIVE_RUNS`, `AI_ORG_MAX_ALERT_RUNS_PER_HOUR` | No | Limits per organization or person |
 | `ACTION_MAX_TRIES`, `ACTION_RETRY_DELAYS` | No | Retries for repeatable actions (default 3 tries, 5 s and 15 s waits) |
+| `ACTION_VERIFY_SECONDS`, `ACTION_VERIFY_INTERVAL_SECONDS` | No | How long the check waits for a Kubernetes rollout to finish (default 300 s, read every 10 s). Must be 60 s below `ACTION_STUCK_AFTER_SECONDS` |
 | `PAGING_WEBHOOK_URL`, `PAGING_SLACK_WEBHOOK_URL` | Production | Where failed actions and failed undo page (F2 is open) |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS`, `EMBEDDING_BATCH_SIZE` | No | Search model; defaults are bge-m3 at 1,024 |
 | `KNOWLEDGE_*_CANDIDATES`, `KNOWLEDGE_RRF_K` | No | Hybrid search depth and fusion |
@@ -82,7 +84,8 @@
 
 ## Checks
 
-Use the commands in `../AGENTS.md`. Results from 2026-12-04 are in the table below.
+Use the commands in `../AGENTS.md`. After changing colors in `frontend/src/app/globals.css`, also run
+`docker compose exec -T frontend npm run check:contrast`; CI runs it too. Results from 2026-12-04 are in the table below.
 
 | Check | Result |
 |---|---|
@@ -106,7 +109,7 @@ the real bge-m3 model is available.
 | `type "vector" does not exist` | Database existed before `db-init.sql`; run `CREATE EXTENSION vector;` once in Postgres |
 | `NameError: name 'nn' is not defined` | New AI libraries with PyTorch 2.4.1; rebuild with current `requirements.txt` |
 | Groq `model_not_found` | Model is unavailable; set `AI_MODEL` |
-| First search takes 1–3 minutes | bge-m3 is downloading (about 2 GB) |
+| Search uses keywords only for a while after first start | bge-m3 (about 2.3 GB) downloads in the background; requests never wait for it. Embeddings retry every minute until it is ready |
 | Search uses keywords only | The embedding worker has not downloaded the model yet; keyword fallback still works |
 | Question stays at "Waiting to start" | `docker compose up -d agent` |
 | "Waiting for the AI service's limit" | Groq's per-minute limit; it continues by itself |
@@ -114,5 +117,5 @@ the real bge-m3 model is available.
 | Sign-in says the redirect address is wrong | The address at the provider must exactly match the one under **App details** |
 | Tool call says the policy service is down | `docker compose up -d opa` |
 | `.env` change has no effect | Recreate containers; restart is not enough |
-| Slack says the account is not linked | An admin links the Slack member ID under **Alert addresses and Slack** |
+| Slack says the account is not linked | An admin links the Slack member ID under **Settings → Alerts and Slack** |
 | `verify_audit` says no anchor file | Set `AUDIT_ANCHOR_DIR`, restart, and check that the volume is writable and backed up |

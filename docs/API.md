@@ -30,7 +30,8 @@ and role checks.
 | POST | `embeddings/ingest/` | Any user | Add text (repeat-safe) |
 | POST | `query/` | Any user | Ask AI. Answers 202 at once; read `query/<id>/` for progress |
 | GET | `query/history/`, `query/<id>/` | Asker only | Own questions, with `run`: status, steps, answer, sources, suggested changes |
-| POST | `query/<id>/cancel/` | Asker only | Stop |
+| POST | `query/<id>/cancel/` | Asker only | Stop. Also works while the run waits for tool permission |
+| POST | `query/<id>/tools/<request_id>/` | Asker only | Answer a tool request in the chat (D19). Body `{"decision": "once" \| "always" \| "deny"}`. `409` if already answered, or if the tool changed or was turned off. Returns the question, like `query/<id>/` |
 | POST | `query/<id>/generate-runbook/` | Asker only | Create a draft runbook for review |
 | GET | `alerts/`, `alerts/<id>/` | Admin or engineer | Alert investigations |
 | GET | `actions/pending/` | Admin or engineer | Waiting actions |

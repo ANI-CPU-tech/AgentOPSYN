@@ -1,6 +1,6 @@
-# AgentOPSYN
+# RunWISE
 
-AgentOPSYN is an Agentic Developer Experience Platform that helps developers understand, debug, and automate workflows across tools like GitHub, logs, Slack, Jira, and more.
+RunWISE is an Agentic Developer Experience Platform that helps developers understand, debug, and automate workflows across tools like GitHub, logs, Slack, Jira, and more.
 
 Instead of manually digging through dashboards and logs, you can:
 
@@ -64,10 +64,10 @@ Follow [Development](docs/DEVELOPMENT.md). Then open:
 
 ## Slack and VS Code
 
-- **Slack:** admins create a signed Slack webhook address under **Alert
-  addresses and Slack**, then link each Slack member to a person. People ask
+- **Slack:** admins create a signed Slack webhook address under **Settings →
+  Alerts and Slack**, then link each Slack member to a person. People ask
   with `/opsyn why is checkout slow?`. Setup: [docs/SLACK.md](docs/SLACK.md).
-- **VS Code:** create a personal API key under account settings and install the
+- **VS Code:** create a personal API key under **Settings → API keys** and install the
   extension from `vscode-extension/`. It uses the same company and role checks
   as the website.
 

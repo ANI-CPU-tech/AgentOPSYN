@@ -88,7 +88,7 @@ If policy, audit, or sign-in fails, **do not run the tool**.
 - If the reply includes `iss`, check that it matches.
 - Tie saved app details to their issuer. Never use them with another issuer.
 - Encrypt tokens and refresh them under a lock.
-- Never send an AgentOPSYN token to an MCP server.
+- Never send an RunWISE token to an MCP server.
 - On disconnect, delete the token and revoke it when supported.
 
 ## Custom server rules

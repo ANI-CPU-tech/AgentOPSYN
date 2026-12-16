@@ -60,6 +60,7 @@ Target: [architecture diagram](assets/architecture.png). Design: [docs/ARCHITECT
 - [x] Run long work in the background and show live progress (the website asks every 1.5 s)
 - [x] Allow only read-only calls during investigation
 - [x] Add prompt-injection tests
+- [x] Ask the person in the chat before using a read-only tool they have not allowed (D19)
 
 **Done when:** an alert and a question both give a sourced answer, and neither can cause an unapproved change.
 
@@ -112,6 +113,16 @@ Benchmark command and tests are in place; the real bge-m3 run is pending (P13).
 **Done when:** deploy, rollback, and restore have each been tested.
 
 Restore was tested locally. Deploy and rollback are written but not yet run on a real server (P14).
+
+## Website redesign and RunWISE name (D20 to D23)
+
+- [x] Rename every visible "AgentOPSYN" and "OPSYN" to RunWISE: website, AI prompts, Slack, VS Code, connector notes, OAuth app name, docs. Internal ids stay (D20)
+- [x] Teal and slate theme with light, dark, and system modes; pixel coastline with a lighthouse; Geist and JetBrains Mono (D21)
+- [x] Contrast check (`npm run check:contrast`) for every text pair in both themes, run in CI
+- [x] Sidebar app shell with header theme switch and user menu; Overview home (D22)
+- [x] Restyle Ask, Alerts, Connectors, Runbooks, Alert addresses, Login, Register
+- [x] New pages: Approvals queue, Settings → API keys, Settings → Team and invites (D23)
+- [ ] Owner reviews the new look in both themes
 
 ## Rules for every stage
 

@@ -1,6 +1,6 @@
 # Operations
 
-This is the runbook for running AgentOPSYN in production. It matches
+This is the runbook for running RunWISE in production. It matches
 `docker-compose.prod.yml`, the workflows in `.github/workflows/`, and the
 scripts in `scripts/`.
 
@@ -81,7 +81,7 @@ public. The database, Redis, and OPA must not be published.
    still goes through the gateway, policy, approval, and audit path.
 
 5. Sign in on the website, add GitHub/Atlassian/Notion in **Connectors**, and
-   link Slack accounts under **Alert addresses and Slack**.
+   link Slack accounts under **Settings → Alerts and Slack**.
 
 ## Health and monitoring
 
@@ -277,14 +277,14 @@ is logged and shown on the action; no page is sent.
 ## Slack
 
 Slack uses a signing secret per webhook address. Admins link each Slack member
-ID to a person on **Alert addresses and Slack**; the person's own role is used.
+ID to a person on **Settings → Alerts and Slack**; the person's own role is used.
 The setup steps, events, and slash commands are in
 [SLACK.md](SLACK.md).
 
 ## VS Code
 
 The extension in `../vscode-extension/` uses a personal API key. People create
-their own key (`POST /api/auth/api-keys/`) and keep it in VS Code secret
+their own key under **Settings → API keys** (`POST /api/auth/api-keys/`) and keep it in VS Code secret
 storage. It has the same company and role checks as the website. VS Code opens
 answers and source links; approve, edit, and reject stay on the website so the
 decision and audit trail remain in one place.

@@ -90,7 +90,8 @@ Triage -> Investigate -> Plan -> Risk check
 | Today | Target | Stage |
 |---|---|---|
 | `integrations/views.py` signed webhook receiver; old API-key routes removed | MCP gateway and sign-in | 1, 3, D12 |
-| `frontend/src/app/connectors/` | MCP server pages | 1 |
+| `frontend/src/app/(app)/connectors/` | MCP server pages | 1 |
+| `frontend/src/app/(app)/`, `(auth)/`, `components/ui.tsx`, `AppShell.tsx`, `app/globals.css` | Website shell, pages, theme tokens (D21 to D23) | Redesign |
 | `approvals/executor.py` one-use execution, verification, undo, paging | Gateway executor | 3 |
 | `ops_mcp/` reviewed Kubernetes, Jira, and Slack tools | Own MCP server | 3 |
 | `knowledge/retriever.py` vector + keyword + MMR | Hybrid search | 4 |
