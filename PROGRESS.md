@@ -54,10 +54,10 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 1.10 | Question from Overview can vanish | fixed | merge by id in `AgentChat.tsx`; tsc and lint | not tested in a browser yet |
 | 1.11 | Lost queue message: document never searchable | fixed | `knowledge.tests.RequeueTests`; Redis has a volume and append-only file | unit |
 | 1.12 | Groq limits: countdown, fewer calls, usage | fixed | `agent.tests.UsageTests`, `WorkerDownTests.test_a_rate_limit_wait_shows_a_countdown` | unit |
-| 2.1 | Change sent three times after a slow reply | open | | |
-| 2.2 | Undo refused after a failed check | open | | |
-| 2.3 | Approved action stuck for ever; false "running" | open | | |
-| 2.4 | Screen says someone was paged when nobody was | open | | |
+| 2.1 | Change sent three times after a slow reply | fixed | `approvals.tests.HonestResultTests.test_a_lost_reply_is_never_sent_again`, `test_a_lost_reply_counts_when_the_check_shows_it` | unit |
+| 2.2 | Undo refused after a failed check | fixed (backend; website card still says only "failed") | `HonestResultTests.test_undo_is_offered_when_the_check_failed` | unit |
+| 2.3 | Approved action stuck for ever; false "running" | fixed | `HonestResultTests.test_a_lost_approval_message_is_queued_again` | unit |
+| 2.4 | Screen says someone was paged when nobody was | fixed (backend; website text still to change) | `PagingTests.test_missing_paging_is_recorded_not_hidden` | unit |
 | 2.5 | Useful suggestions dropped by the guard | open | | |
 | 2.6 | Unchecked actions become "Fix" runbooks; drafts public | open | | |
 | 2.7 | Similar answer overwrites a published runbook | open | | |
@@ -95,6 +95,39 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 6.5 | Production Compose behind HTTPS; CI locally | open | | |
 | 6.6 | Remove dead code | open | | |
 | 7 | End-to-end test with real services | open | | |
+
+### Continue from here (2026-12-17, end of session 1)
+
+Phases 0 and 1 are committed. Phase 2 is half done (2.1 to 2.4 backend).
+Full backend suite: 320 pass. `tsc` and lint clean at the Phase 1 commit.
+
+Next, in order:
+
+1. **2.4 / 2.2 website:** `frontend/src/components/RunView.tsx` `Proposal`:
+   use `action.page_result.sent` (now in the API) instead of `paged_at`; when
+   `status === 'failed'` and `executed_at` is set, say "The change ran, but the
+   check failed" and offer Undo (the API allows it now, `executor.ran`).
+2. **2.5 (D31):** `agent/guard.py` `screen_arguments` should return
+   `(block_reason, warnings)`. Block only control characters and instruction-like
+   text; move `https?://` and code fences out of `SUSPICIOUS` into warnings; allow
+   values listed in the tool's own schema `enum` and plain branch, path, number
+   and sha fields; store warnings in `payload["warnings"]` (the serializer
+   already exposes `warnings`); show them on the card with their source id.
+   Callers: `agent/graph.py` `risk_check`, `agent/tests_guard.py`.
+3. **2.6:** `runbooks/services.py` `link_verified_fix` must create a draft only
+   when `verification.status == "passed"`; runbook list, detail and versions
+   views must hide drafts from everyone except their author and admins.
+4. **2.7:** `runbooks/tasks.py` `generate_runbook` must not call
+   `update_runbook` on a published runbook; create a draft with `parent=` the
+   runbook, and make publishing that draft apply it as the parent's next version.
+5. **2.10:** `agent/runner.py` `cancel` must accept `waiting_approval` runs with
+   pending actions and reject those actions.
+6. **2.11:** `agent/graph.py` `approval` should append a short result line
+   (what ran, the check, whether Undo is available) to the answer after resuming.
+7. **2.8, 2.9 [C]:** 2.8 needs the ops server to list earlier revisions
+   (`ops_mcp/actions.py` only knows the current one). 2.9: turn the rollout
+   wait in `approvals/executor.py` `_verify` into a scheduled re-check.
+8. Then Phases 3 to 7 as written in the owner's prompt.
 
 ## Where we are
 

@@ -131,11 +131,26 @@ def list_tools(url, token) -> list[ToolInfo]:
 
 
 def call_tool(url, token, name, arguments, check_tool) -> ToolResult:
-    """`check_tool(ToolInfo | None)` runs on the live tool just before the call."""
+    """`check_tool(ToolInfo | None)` runs on the live tool just before the call.
+
+    A failure after the call was sent raises code "result_unknown": the server
+    may have done it, so the caller must check before sending it again (2.1).
+    """
+    sent = False
 
     async def work(client):
+        nonlocal sent
         live = next((t for t in await _list_all(client) if t.name == name), None)
         check_tool(live)
+        sent = True
         return _limit_result(await client.call_tool(name, arguments))
 
-    return async_to_sync(_session)(url, token, work)
+    try:
+        return async_to_sync(_session)(url, token, work)
+    except ServerUnavailable as exc:
+        if not sent:
+            raise
+        raise ServerUnavailable(
+            f"{exc} The request was sent, so it may have run.",
+            code="result_unknown",
+        ) from None

@@ -61,6 +61,8 @@ class RunActionSerializer(serializers.Serializer):
     undo_result = serializers.JSONField()
     retry_count = serializers.IntegerField()
     paged_at = serializers.DateTimeField()
+    page_result = serializers.JSONField()
+    warnings = serializers.JSONField(source="payload.warnings", default=list)
     rejection_reason = serializers.CharField()
     runbook_id = serializers.UUIDField()
 

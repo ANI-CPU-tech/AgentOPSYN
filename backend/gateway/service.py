@@ -301,8 +301,12 @@ def undo_problem(user, tool, arguments, action):
         return "This action is not available."
     if action.approved_by_id != user.pk:
         return "An undo runs with the account of the person who approved it."
-    if action.status not in ("executed", "undo_failed"):
-        return "Only an executed action can be undone."
+    if action.executed_at is None or action.status not in (
+        "executed",
+        "failed",
+        "undo_failed",
+    ):
+        return "Only a change that ran can be undone."
     if action.undo_status not in ("available", "running", "failed"):
         return "This action has no undo."
     payload = action.undo_payload or {}

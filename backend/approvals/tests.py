@@ -2,7 +2,7 @@ import json
 import uuid
 from unittest import mock
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient, force_authenticate
 
 from accounts.models import Organization, User
@@ -378,7 +378,11 @@ class PagingTests(ActionTestCase):
             result = executor.page_on_call(action, "failed")
         self.assertFalse(result["sent"])
         action.refresh_from_db()
-        self.assertEqual(action.page_result["reason"], "Paging is not configured.")
+        self.assertEqual(
+            action.page_result["reason"], "Nobody was paged: no paging webhook is set."
+        )
+        # 2.4: nobody was paged, so the screen must not say so.
+        self.assertIsNone(action.paged_at)
 
 
 class RejectTests(ActionTestCase):
@@ -397,3 +401,92 @@ class RejectTests(ActionTestCase):
         action.refresh_from_db()
         self.assertEqual((action.status, action.rejection_reason), ("rejected", "not now"))
         enqueue.assert_called_once_with(run.pk)
+
+
+class HonestResultTests(ActionTestCase):
+    """2.1 and 2.2: an unknown result is checked, never sent again; a change
+    that ran can be undone even when its check failed."""
+
+    def approve(self, action):
+        reply = self.api(self.admin).post(f"/api/actions/{action.pk}/approve/")
+        self.assertEqual(reply.status_code, 202, reply.data)
+
+    def run_it(self, action):
+        with mock.patch.object(executor.time, "sleep"), override_settings(
+            ACTION_VERIFY_SECONDS=0
+        ):
+            executor.run_action(str(action.pk))
+        action.refresh_from_db()
+        return action
+
+    def test_a_lost_reply_is_never_sent_again(self):
+        from gateway.errors import ServerUnavailable
+
+        action = self.make_action({"service": "api", "replicas": 5})
+        with mock.patch("approvals.executor.run_action.delay"):
+            self.approve(action)
+        original = self.fake.call
+
+        def slow(url, token, name, arguments, check_tool):
+            result = original(url, token, name, arguments, check_tool)
+            if name == "scale_deployment":
+                raise ServerUnavailable("The server took too long.", code="result_unknown")
+            return result
+
+        self.fake.apply_scale = False  # The change did not take effect.
+        with mock.patch("gateway.service.client.call_tool", side_effect=slow):
+            action = self.run_it(action)
+        sent = [c for c in self.fake.calls if c[0] == "scale_deployment"]
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(action.status, "failed")
+        self.assertIn("did not send it again", action.execution_result["error"])
+
+    def test_a_lost_reply_counts_when_the_check_shows_it(self):
+        from gateway.errors import ServerUnavailable
+
+        action = self.make_action({"service": "api", "replicas": 5})
+        with mock.patch("approvals.executor.run_action.delay"):
+            self.approve(action)
+        original = self.fake.call
+
+        def slow(url, token, name, arguments, check_tool):
+            result = original(url, token, name, arguments, check_tool)
+            if name == "scale_deployment":
+                raise ServerUnavailable("Too long.", code="result_unknown")
+            return result
+
+        with mock.patch("gateway.service.client.call_tool", side_effect=slow):
+            action = self.run_it(action)
+        self.assertEqual(len([c for c in self.fake.calls if c[0] == "scale_deployment"]), 1)
+        self.assertEqual(action.status, "executed")
+
+    def test_undo_is_offered_when_the_check_failed(self):
+        action = self.make_action({"service": "api", "replicas": 5})
+        with mock.patch("approvals.executor.run_action.delay"):
+            self.approve(action)
+        self.fake.apply_scale = False  # The check will fail.
+        action = self.run_it(action)
+        self.assertEqual(action.status, "failed")
+        self.assertIsNotNone(action.executed_at)
+        self.assertEqual(len([c for c in self.fake.calls if c[0] == "scale_deployment"]), 1)
+        self.assertEqual(action.undo_status, "available")
+        with mock.patch("approvals.executor.run_undo.delay") as undo:
+            reply = self.api(self.admin).post(f"/api/actions/{action.pk}/undo/")
+        self.assertEqual(reply.status_code, 202, reply.data)
+        undo.assert_called_once()
+
+    def test_a_lost_approval_message_is_queued_again(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        action = self.make_action()
+        with mock.patch("approvals.executor.run_action.delay", side_effect=OSError):
+            reply = self.api(self.admin).post(f"/api/actions/{action.pk}/approve/")
+        self.assertIn("could not be queued", reply.data["detail"])
+        AgentAction.objects.filter(pk=action.pk).update(
+            approved_at=timezone.now() - timedelta(minutes=5)
+        )
+        with mock.patch("approvals.executor.run_action.delay") as again:
+            executor.recover_stuck_actions()
+        again.assert_called_once_with(str(action.pk))
