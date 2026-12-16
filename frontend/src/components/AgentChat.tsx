@@ -2,7 +2,10 @@
 
 import { useState, useEffect, useRef, useCallback, KeyboardEvent } from "react";
 import { api, errorText } from "@/utils/api";
+import { RUN_STATUS } from "@/lib/format";
 import RunView, { isActive, needsPolling, Run } from "./RunView";
+import { BookIcon, LogoMark, SendIcon, SparkIcon, StopIcon } from "./icons";
+import { Badge, buttonClass, CopyButton, Notice, Spinner } from "./ui";
 
 interface Item {
   id: string;
@@ -12,6 +15,7 @@ interface Item {
 }
 
 const POLL_MS = 1500;
+const MAX_LENGTH = 4000;
 const EXAMPLES = [
   "What caused the last critical incident?",
   "Show me runbooks for database issues",
@@ -19,6 +23,7 @@ const EXAMPLES = [
 ];
 
 export default function AgentChat({ canDecide }: { canDecide: boolean }) {
+  const asked = useRef(false);
   const [items, setItems] = useState<Item[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -42,6 +47,7 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
     };
     void load();
   }, []);
+
 
   // Follow unfinished questions, also after a page reload.
   const activeIds = items.filter((i) => needsPolling(i.run)).map((i) => i.id).join(",");
@@ -84,6 +90,19 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
     }
   };
 
+  // A question typed on the Overview page arrives as ?q=. Ask it once, then drop it from the
+  // address so a reload does not ask again.
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    const question = new URLSearchParams(window.location.search).get('q')?.trim();
+    if (!question) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
+    void send(question.slice(0, MAX_LENGTH));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on arrival
+  }, []);
+
   const stop = async (id: string) => {
     try {
       await api(`/query/${id}/cancel/`, "POST");
@@ -111,100 +130,122 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
     }
   };
 
+  const answerText = (item: Item) => item.run?.answer || item.response_text;
+
   return (
-    <div className="flex flex-col h-full max-w-4xl mx-auto w-full font-sans pb-10 px-4">
-      <div className="text-center pt-10 pb-8">
-        <h1 className="text-4xl md:text-5xl font-bold text-[#1e2030] tracking-tight mb-3">OPSYN Command Terminal</h1>
-        <p className="text-gray-500 text-lg">Ask about your systems. Answers use the tools you are signed in to.</p>
-      </div>
-
-      {items.length > 0 && (
-        <div className="flex-1 overflow-y-auto mb-8 space-y-6 px-2">
-          {items.map((item) => (
-            <div key={item.id} className="space-y-6">
-              <div className="flex justify-end">
-                <div className="max-w-[85%] rounded-xl p-5 shadow-sm border bg-[#1e2030] text-white border-[#1e2030] rounded-br-sm">
-                  <div className="text-xs opacity-60 mb-2 font-mono uppercase tracking-widest font-semibold">{"// You"}</div>
-                  <div className="whitespace-pre-wrap leading-relaxed break-words">{item.query_text}</div>
+    <div className="space-y-6">
+      {items.length === 0 ? (
+        <div className="flex flex-col items-center rounded-lg border bg-card-glass px-4 py-12 text-center shadow-card">
+          <LogoMark className="text-5xl" />
+          <h2 className="mt-4 font-display text-xl font-bold">What do you want to know?</h2>
+          <p className="mt-1 max-w-lg text-sm text-muted-foreground">
+            RunWISE investigates with the tools you are signed in to, and names its sources. It never changes anything without a person&apos;s approval.
+          </p>
+          <ul className="mt-6 flex flex-wrap justify-center gap-2">
+            {EXAMPLES.map((text) => (
+              <li key={text}>
+                <button type="button" onClick={() => send(text)} disabled={sending} className={`${buttonClass("secondary", "sm")} py-1.5`}>
+                  <SparkIcon className="text-accent" /> {text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <ol className="space-y-6" aria-label="Conversation">
+          {items.map((item) => {
+            const status = item.run ? RUN_STATUS[item.run.status] : null;
+            const working = isActive(item.run);
+            return (
+              <li key={item.id} className="space-y-3">
+                <div className="flex justify-end">
+                  <p className="max-w-[85%] rounded-lg rounded-br-sm bg-primary px-4 py-3 leading-relaxed break-words whitespace-pre-wrap text-primary-foreground shadow-card">
+                    <span className="sr-only">You asked: </span>
+                    {item.query_text}
+                  </p>
                 </div>
-              </div>
-
-              <div className="flex justify-start">
-                <div className="max-w-[85%] min-w-0 rounded-xl p-5 shadow-sm border bg-white text-[#1e2030] border-gray-200 rounded-bl-sm">
-                  <div className="text-xs mb-2 font-mono uppercase tracking-widest flex items-center justify-between gap-4">
-                    <span className="font-semibold text-gray-500">{"// OPSYN Core"}</span>
-                    {isActive(item.run) && (
-                      <button onClick={() => stop(item.id)} className="px-2 py-1 rounded border border-gray-200 text-gray-600 hover:text-red-700 hover:border-red-300">
-                        Stop
-                      </button>
+                <article className="max-w-[95%] min-w-0 rounded-lg rounded-bl-sm border bg-card-glass shadow-card" aria-busy={working}>
+                  <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
+                    <LogoMark className="text-lg" />
+                    <span className="font-display text-sm font-bold">RunWISE</span>
+                    {status && (
+                      <Badge tone={status.tone}>
+                        {working && <Spinner />}
+                        {status.label}
+                      </Badge>
                     )}
-                    {!isActive(item.run) && item.response_text && (
-                      <button
-                        onClick={() => saveRunbook(item.id)}
-                        disabled={["generating", "done"].includes(runbooks[item.id])}
-                        title="Everyone in your company can read runbooks"
-                        className="px-2 py-1 rounded text-[10px] font-semibold border border-gray-200 text-gray-600 hover:bg-[#e03a55] hover:text-white disabled:opacity-60"
-                      >
-                        {{ generating: "Sending...", done: "Writing runbook", error: "Retry runbook" }[runbooks[item.id]] ?? "Save runbook"}
-                      </button>
+                    <span className="ml-auto flex flex-wrap gap-2">
+                      {working && (
+                        <button type="button" onClick={() => stop(item.id)} className={buttonClass("secondary", "sm")}>
+                          <StopIcon /> Stop
+                        </button>
+                      )}
+                      {!working && answerText(item) && <CopyButton text={answerText(item)} label="Copy answer" />}
+                      {!working && item.response_text && (
+                        <button
+                          type="button"
+                          onClick={() => saveRunbook(item.id)}
+                          disabled={["generating", "done"].includes(runbooks[item.id])}
+                          title="Everyone in your company can read runbooks"
+                          className={buttonClass("secondary", "sm")}
+                        >
+                          <BookIcon />
+                          {{ generating: "Sending...", done: "Writing runbook", error: "Retry runbook" }[runbooks[item.id]] ?? "Save as runbook"}
+                        </button>
+                      )}
+                    </span>
+                  </header>
+                  <div className="p-4">
+                    {item.run ? (
+                      <RunView run={item.run} canDecide={canDecide} onChange={() => refresh(item.id)} queryId={item.id} />
+                    ) : (
+                      <div className="leading-relaxed break-words whitespace-pre-wrap">{item.response_text || "No answer."}</div>
                     )}
                   </div>
-                  {item.run ? (
-                    <RunView run={item.run} canDecide={canDecide} onChange={() => refresh(item.id)} />
-                  ) : (
-                    <div className="whitespace-pre-wrap leading-relaxed break-words">{item.response_text || "No answer."}</div>
-                  )}
-                </div>
-              </div>
-            </div>
-          ))}
-          <div ref={endRef} />
-        </div>
+                </article>
+              </li>
+            );
+          })}
+        </ol>
       )}
+      <div ref={endRef} />
 
-      <div className="w-full">
-        {error && <p role="alert" className="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">{error}</p>}
-        <div className="bg-[#1e2030] rounded-xl overflow-hidden shadow-2xl border border-gray-800">
-          <div className="px-5 py-3 border-b border-gray-700">
-            <span className="text-[11px] font-mono text-gray-300 tracking-widest uppercase">{"// Natural Language Query"}</span>
-          </div>
-          <div className="bg-white">
-            <textarea
-              aria-label="Your question"
-              value={input}
-              maxLength={4000}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="What caused the last critical incident?"
-              className="w-full h-28 p-5 text-[#1e2030] text-lg placeholder-gray-400 focus:outline-none resize-none"
-            />
-            <div className="flex justify-between items-center px-5 py-3 border-t border-gray-100">
-              <span className="text-xs text-gray-500 font-mono hidden sm:inline-block">Press Enter to submit &middot; Shift+Enter for new line</span>
-              <button
-                onClick={() => send()}
-                disabled={sending || !input.trim()}
-                className="bg-[#e03a55] hover:bg-[#c22e45] text-white px-6 py-2 rounded shadow-sm text-sm font-bold tracking-wide transition-colors disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
-              >
-                {sending ? "SENDING..." : "SUBMIT →"}
-              </button>
-            </div>
-          </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+        className="sticky bottom-4 z-10 rounded-lg border bg-card shadow-card focus-within:border-primary"
+      >
+        <label htmlFor="ask-input" className="sr-only">
+          Your question
+        </label>
+        <textarea
+          id="ask-input"
+          value={input}
+          maxLength={MAX_LENGTH}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          rows={2}
+          placeholder="Ask about an incident, a service, or a recent change..."
+          className="block max-h-60 min-h-16 w-full resize-y rounded-t-lg bg-transparent px-4 pt-3 text-base outline-none placeholder:text-muted-foreground/80"
+        />
+        <div className="flex items-center gap-3 px-3 pb-3">
+          <span className="hidden text-xs text-muted-foreground sm:inline">
+            <kbd className="font-mono">Enter</kbd> to send · <kbd className="font-mono">Shift+Enter</kbd> for a new line
+          </span>
+          {input.length > MAX_LENGTH - 400 && (
+            <span className="text-xs text-warning" aria-live="polite">
+              {MAX_LENGTH - input.length} characters left
+            </span>
+          )}
+          <button type="submit" disabled={sending || !input.trim()} className={`${buttonClass("primary")} ml-auto`}>
+            {sending ? <Spinner /> : <SendIcon />}
+            {sending ? "Sending..." : "Ask"}
+          </button>
         </div>
-
-        {items.length === 0 && (
-          <div className="mt-6 flex flex-col items-start gap-3 pl-2">
-            {EXAMPLES.map((text) => (
-              <button
-                key={text}
-                onClick={() => send(text)}
-                className="bg-white border border-gray-200 text-gray-600 hover:text-[#1e2030] hover:border-[#1e2030] px-4 py-2.5 rounded-md text-sm font-mono transition-colors shadow-sm text-left"
-              >
-                {text}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      </form>
+      <Notice text={error} />
     </div>
   );
 }

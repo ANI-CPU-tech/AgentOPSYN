@@ -1,8 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import { ExternalIcon, PlugIcon, ToolIcon } from '@/components/icons';
+import { Badge, buttonClass, ConfirmBar, Field, inputClass, Notice, Panel, SecretValue, Spinner, StatusDot } from '@/components/ui';
+import type { Tone } from '@/lib/format';
 import { api, errorText } from '@/utils/api';
-import { card, input, Notice, plainButton, primaryButton, Server } from './shared';
+import type { Server } from './shared';
 import ToolList from './ToolList';
 
 interface Props {
@@ -12,12 +15,14 @@ interface Props {
   onChange: () => Promise<void>;
 }
 
-const STATUS = {
-  connected: ['You are signed in', 'bg-green-400'],
-  not_needed: ['No sign-in needed', 'bg-green-400'],
-  needs_sign_in: ['Sign in again', 'bg-amber-400'],
-  not_connected: ['Not signed in', 'bg-gray-500'],
-} as const;
+const STATUS: Record<Server['my_status'], { label: string; tone: Tone }> = {
+  connected: { label: 'You are signed in', tone: 'success' },
+  not_needed: { label: 'No sign-in needed', tone: 'success' },
+  needs_sign_in: { label: 'Sign in again', tone: 'warning' },
+  not_connected: { label: 'Not signed in', tone: 'neutral' },
+};
+
+const linkButton = 'rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50';
 
 export default function ServerCard({ server, redirectUri, isAdmin, onChange }: Props) {
   const [busy, setBusy] = useState(false);
@@ -33,7 +38,7 @@ export default function ServerCard({ server, redirectUri, isAdmin, onChange }: P
   const path = `/mcp/servers/${server.id}/`;
   const ready = server.my_status === 'connected' || server.my_status === 'not_needed';
   const appMissing = server.needs_app && !server.has_app;
-  const [statusText, dot] = STATUS[server.my_status];
+  const status = STATUS[server.my_status];
 
   const run = async (work: () => Promise<string | void>) => {
     setBusy(true);
@@ -102,153 +107,153 @@ export default function ServerCard({ server, redirectUri, isAdmin, onChange }: P
   };
 
   return (
-    <li className={card}>
+    <Panel as="li" bodyClassName="p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-lg font-bold text-white">
-            {server.name}
-            {!server.is_enabled && <span className="ml-2 text-xs font-medium text-gray-400">Turned off</span>}
-          </h2>
-          <p className="text-xs text-gray-400 font-mono break-all">{server.url}</p>
-          <p className="text-sm text-gray-300 mt-2 flex items-center gap-2">
-            <span className={`w-2 h-2 rounded-full ${dot}`} aria-hidden="true" />
-            {statusText}
-          </p>
-          {server.tools_synced_at && (
-            <p className="text-sm text-gray-400 mt-1">
-              {isAdmin
-                ? `${server.tool_count.allowed} of ${server.tool_count.total} tools allowed`
-                : `${server.tool_count.allowed} tools allowed`}
-              {isAdmin && server.tool_count.to_review > 0 && (
-                <span className="text-amber-300"> · {server.tool_count.to_review} to review</span>
-              )}
+        <div className="flex min-w-0 gap-3">
+          <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-muted text-xl text-accent">
+            <PlugIcon />
+          </span>
+          <div className="min-w-0">
+            <h2 className="flex flex-wrap items-center gap-2 font-display text-base font-bold">
+              {server.name}
+              {!server.is_enabled && <Badge>Turned off</Badge>}
+            </h2>
+            <p className="font-mono text-xs break-all text-muted-foreground">{server.url}</p>
+            <p className="mt-2 flex items-center gap-2 text-sm">
+              <StatusDot tone={status.tone} />
+              {status.label}
             </p>
-          )}
+            {server.tools_synced_at && (
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                <ToolIcon aria-hidden="true" />
+                {isAdmin
+                  ? `${server.tool_count.allowed} of ${server.tool_count.total} tools allowed`
+                  : `${server.tool_count.allowed} tools allowed`}
+                {isAdmin && server.tool_count.to_review > 0 && <Badge tone="warning">{server.tool_count.to_review} to review</Badge>}
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
           {server.auth_type === 'oauth' && !ready && (
-            <button className={primaryButton} disabled={busy || !server.is_enabled || appMissing} onClick={signIn}>
+            <button type="button" className={buttonClass('primary')} disabled={busy || !server.is_enabled || appMissing} onClick={signIn}>
               Sign in
             </button>
           )}
           {ready && (
-            <button className={plainButton} disabled={busy || !server.is_enabled} onClick={test}>
+            <button type="button" className={buttonClass()} disabled={busy || !server.is_enabled} onClick={test}>
               Test
             </button>
           )}
           {ready && isAdmin && (
-            <button className={server.tools_synced_at ? plainButton : primaryButton} disabled={busy || !server.is_enabled} onClick={sync}>
+            <button type="button" className={buttonClass(server.tools_synced_at ? 'secondary' : 'primary')} disabled={busy || !server.is_enabled} onClick={sync}>
               {server.tools_synced_at ? 'Reload tools' : 'Load tools'}
             </button>
           )}
           {server.tools_synced_at && (
-            <button className={plainButton} aria-expanded={showTools} onClick={() => setShowTools(!showTools)}>
+            <button type="button" className={buttonClass()} aria-expanded={showTools} onClick={() => setShowTools(!showTools)}>
               {showTools ? 'Hide tools' : 'Show tools'}
             </button>
           )}
           {server.my_status === 'connected' && (
-            <button className={plainButton} disabled={busy} onClick={signOut}>
+            <button type="button" className={buttonClass('ghost')} disabled={busy} onClick={signOut}>
               Sign out
             </button>
           )}
+          {busy && <Spinner className="self-center text-primary" />}
         </div>
       </div>
 
       {isAdmin && server.alert_account && (
-        <p className="text-sm text-gray-400 mt-3">
+        <p className="mt-3 text-sm text-muted-foreground">
           Alerts use the sign-in of {server.alert_account}. Admins and engineers can read what it finds. Only read-only tools can run.
         </p>
       )}
 
       {appMissing && (
-        <p className="text-sm text-amber-300 mt-3">
-          {isAdmin ? 'Add app details before anyone can sign in.' : 'An admin must finish setup first.'}
-        </p>
+        <div className="mt-3">
+          <Notice kind="warning" text={isAdmin ? 'Add app details before anyone can sign in.' : 'An admin must finish setup first.'} />
+        </div>
       )}
 
-      <div className="space-y-2 mt-3">
-        <Notice text={error} />
-        <Notice text={info} kind="info" />
-      </div>
+      {(error || info) && (
+        <div className="mt-3 space-y-2">
+          <Notice text={error} />
+          <Notice text={info} kind="success" />
+        </div>
+      )}
 
       {isAdmin && (
-        <div className="flex flex-wrap gap-4 mt-4 pt-3 border-t border-gray-700/50 text-sm">
-          <button className="text-gray-300 hover:text-white" disabled={busy} onClick={toggle}>
+        <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 border-t pt-3">
+          <button type="button" className={linkButton} disabled={busy} onClick={toggle}>
             {server.is_enabled ? 'Turn off' : 'Turn on'}
           </button>
           {server.auth_type === 'oauth' && (
-            <button className="text-gray-300 hover:text-white" aria-expanded={showApp} onClick={() => setShowApp(!showApp)}>
+            <button type="button" className={linkButton} aria-expanded={showApp} onClick={() => setShowApp(!showApp)}>
               App details
             </button>
           )}
           {(server.alert_account || ready) && (
-            <button className="text-gray-300 hover:text-white" disabled={busy} onClick={() => setAlertAccount(!server.alert_account)}>
+            <button type="button" className={linkButton} disabled={busy} onClick={() => setAlertAccount(!server.alert_account)}>
               {server.alert_account ? 'Stop using for alerts' : 'Use my sign-in for alerts'}
             </button>
           )}
-          <button className="text-red-400 hover:text-red-300" disabled={busy} onClick={() => setConfirming('remove')}>
+          <button type="button" className={`${linkButton} text-destructive hover:text-destructive`} disabled={busy} onClick={() => setConfirming('remove')}>
             Remove
           </button>
         </div>
       )}
 
       {confirming && (
-        <div className="mt-3 p-4 rounded-lg border border-red-500/40 bg-red-900/20 text-sm text-gray-200">
-          <p>
-            {confirming === 'remove'
-              ? `Remove ${server.name}? This signs everyone out and deletes its tool choices. History is kept.`
-              : 'Remove the app details? Everyone who signed in with them is signed out.'}
-          </p>
-          <div className="flex gap-2 mt-3">
-            <button
-              className={primaryButton}
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await api(confirming === 'remove' ? path : `${path}app/`, 'DELETE');
-                })
-              }
-            >
-              Yes, remove
-            </button>
-            <button className={plainButton} onClick={() => setConfirming(null)}>
-              Cancel
-            </button>
-          </div>
+        <div className="mt-3">
+          <ConfirmBar
+            message={
+              confirming === 'remove'
+                ? `Remove ${server.name}? This signs everyone out and deletes its tool choices. History is kept.`
+                : 'Remove the app details? Everyone who signed in with them is signed out.'
+            }
+            confirmLabel="Yes, remove"
+            busy={busy}
+            onConfirm={() =>
+              run(async () => {
+                await api(confirming === 'remove' ? path : `${path}app/`, 'DELETE');
+              })
+            }
+            onCancel={() => setConfirming(null)}
+          />
         </div>
       )}
 
       {showApp && (
-        <form onSubmit={saveApp} className="mt-4 p-4 bg-[#161722] rounded-lg border border-gray-700/50 space-y-3">
-          <p className="text-sm text-gray-300">
+        <form onSubmit={saveApp} className="mt-4 space-y-3 rounded-md border bg-muted/50 p-4">
+          <p className="text-sm">
             Create an OAuth app at the provider
             {server.setup_url && (
               <>
                 {' ('}
-                <a className="text-rose-400 hover:text-rose-300 underline" href={server.setup_url} target="_blank" rel="noopener noreferrer">
+                <a className="inline-flex items-center gap-1 text-primary underline" href={server.setup_url} target="_blank" rel="noopener noreferrer">
                   open its page
+                  <ExternalIcon aria-hidden="true" />
                 </a>
                 )
               </>
             )}
             . Use this redirect address:
           </p>
-          <code className="block text-xs text-gray-200 bg-[#1e2030] p-2 rounded break-all select-all">{redirectUri}</code>
-          <label className="block text-sm text-gray-300">
-            Client ID
-            <input className={`${input} mt-1`} required maxLength={500} autoComplete="off" value={clientId} onChange={(e) => setClientId(e.target.value)} />
-          </label>
-          <label className="block text-sm text-gray-300">
-            Client secret (if the app has one)
-            <input className={`${input} mt-1`} type="password" maxLength={2000} autoComplete="new-password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
-          </label>
-          <div className="flex gap-2">
-            <button className={primaryButton} disabled={busy}>
+          <SecretValue value={redirectUri} label="Redirect address" />
+          <Field label="Client ID">
+            <input className={inputClass} required maxLength={500} autoComplete="off" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+          </Field>
+          <Field label="Client secret" hint="Leave empty if the app has no secret.">
+            <input className={inputClass} type="password" maxLength={2000} autoComplete="new-password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <button className={buttonClass('primary')} disabled={busy}>
               {server.has_app ? 'Replace' : 'Save'}
             </button>
             {server.has_app && (
-              <button type="button" className={plainButton} onClick={() => setConfirming('app')}>
+              <button type="button" className={buttonClass()} onClick={() => setConfirming('app')}>
                 Remove app details
               </button>
             )}
@@ -257,6 +262,6 @@ export default function ServerCard({ server, redirectUri, isAdmin, onChange }: P
       )}
 
       {showTools && <ToolList key={toolsVersion} server={server} isAdmin={isAdmin} canRun={ready && server.is_enabled} onChange={onChange} />}
-    </li>
+    </Panel>
   );
 }

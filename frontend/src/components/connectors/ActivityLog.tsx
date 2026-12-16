@@ -1,8 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { HistoryIcon, ShieldIcon } from '@/components/icons';
+import { buttonClass, EmptyState, LoadingState, Notice, Panel } from '@/components/ui';
+import { dateTime } from '@/lib/format';
 import { api, errorText } from '@/utils/api';
-import { Notice, plainButton } from './shared';
 
 interface Entry {
   sequence: number;
@@ -50,49 +52,59 @@ export default function ActivityLog() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-gray-400">Every connection and tool call. The database refuses edits and deletions.</p>
-        <button className={plainButton} onClick={verify}>Check for tampering</button>
+        <p className="text-sm text-muted-foreground">Every connection and tool call. The database refuses edits and deletions.</p>
+        <button type="button" className={buttonClass()} onClick={verify}>
+          <ShieldIcon aria-hidden="true" />
+          Check for tampering
+        </button>
       </div>
       <Notice text={error} />
       {check && (
         <Notice
-          kind={check.ok ? 'info' : 'error'}
+          kind={check.ok ? 'success' : 'error'}
           text={check.ok ? `${check.checked} records checked. No problem found.` : `Record ${check.first_bad} does not match. Someone may have changed the history.`}
         />
       )}
       {!entries ? (
-        !error && <p className="text-sm text-gray-400">Loading activity...</p>
+        !error && <LoadingState label="Loading activity…" />
       ) : entries.length === 0 ? (
-        <p className="text-sm text-gray-400">Nothing has happened yet.</p>
+        <Panel>
+          <EmptyState icon={<HistoryIcon />} title="Nothing has happened yet." />
+        </Panel>
       ) : (
-        <div className="overflow-x-auto border border-gray-700/50 rounded-xl">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-[#1e2030] text-gray-400">
+        <Panel bodyClassName="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">Connector activity, newest first</caption>
+            <thead className="border-b bg-muted/60 text-muted-foreground">
               <tr>
                 {['Time', 'Event', 'Person', 'Connector', 'Tool', 'Details'].map((h) => (
-                  <th key={h} scope="col" className="px-4 py-3 font-medium">{h}</th>
+                  <th key={h} scope="col" className="px-4 py-3 font-medium">
+                    {h}
+                  </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-800">
+            <tbody className="divide-y">
               {entries.map((e) => (
-                <tr key={e.sequence} className="align-top">
-                  <td className="px-4 py-3 whitespace-nowrap text-gray-400">{new Date(e.created_at).toLocaleString()}</td>
-                  <td className="px-4 py-3 text-white">{e.event.replaceAll('_', ' ')}</td>
-                  <td className="px-4 py-3 text-gray-300">{e.actor_email}</td>
-                  <td className="px-4 py-3 text-gray-300">{e.server_name}</td>
-                  <td className="px-4 py-3 text-gray-300 font-mono break-all">{e.tool_name}</td>
-                  <td className="px-4 py-3 text-xs text-gray-400 font-mono max-w-xs break-words">
+                <tr key={e.sequence} className="align-top transition-colors hover:bg-muted/40">
+                  <td className="px-4 py-3 whitespace-nowrap text-muted-foreground">{dateTime(e.created_at)}</td>
+                  <td className="px-4 py-3 font-medium">{e.event.replaceAll('_', ' ')}</td>
+                  <td className="px-4 py-3">{e.actor_email}</td>
+                  <td className="px-4 py-3">{e.server_name}</td>
+                  <td className="px-4 py-3 font-mono break-all">{e.tool_name}</td>
+                  <td className="max-w-xs px-4 py-3 font-mono text-xs break-words text-muted-foreground">
                     {Object.keys(e.detail).length > 0 && JSON.stringify(e.detail)}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </Panel>
       )}
       {more && entries && (
-        <button className={plainButton} onClick={() => load(entries[entries.length - 1].sequence)}>Show older</button>
+        <button type="button" className={buttonClass()} onClick={() => load(entries[entries.length - 1].sequence)}>
+          Show older
+        </button>
       )}
     </div>
   );

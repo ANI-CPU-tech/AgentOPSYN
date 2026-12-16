@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { ArrowLeftIcon } from '@/components/icons';
+import { buttonClass, LoadingState, Notice, Panel } from '@/components/ui';
 import { api, errorText } from '@/utils/api';
-import { Notice, plainButton } from '@/components/connectors/shared';
 
 export default function ConnectorCallbackPage() {
   const router = useRouter();
@@ -33,18 +34,21 @@ export default function ConnectorCallbackPage() {
   }, [router]);
 
   return (
-    <div className="min-h-screen bg-[#161722] text-gray-200 flex items-center justify-center p-4 font-sans">
-      <div className="w-full max-w-md bg-[#1e2030] rounded-xl border border-gray-700/50 p-8 text-center space-y-4">
+    <div className="mx-auto w-full max-w-md pt-10">
+      <Panel bodyClassName="space-y-4 p-8 text-center">
         {error ? (
           <>
-            <h1 className="text-xl font-bold text-white">Sign-in did not work</h1>
+            <h1 className="font-display text-xl font-bold">Sign-in did not work</h1>
             <Notice text={error} />
-            <Link href="/connectors" className={`${plainButton} inline-block`}>Back to connectors</Link>
+            <Link href="/connectors" className={buttonClass()}>
+              <ArrowLeftIcon />
+              Back to connectors
+            </Link>
           </>
         ) : (
-          <p role="status">Finishing sign-in...</p>
+          <LoadingState label="Finishing sign-in…" />
         )}
-      </div>
+      </Panel>
     </div>
   );
 }

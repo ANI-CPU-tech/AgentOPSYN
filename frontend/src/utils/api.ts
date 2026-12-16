@@ -109,5 +109,5 @@ export async function logout(): Promise<void> {
 }
 
 export function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'Could not reach AgentOPSYN. Check that it is running.';
+  return error instanceof ApiError ? error.message : 'Could not reach RunWISE. Check that it is running.';
 }

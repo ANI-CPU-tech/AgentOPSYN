@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { api, errorText } from '@/utils/api';
+import { dateTime, riskOf } from '@/lib/format';
+import { AlertIcon, ExternalIcon, InfoIcon, ShieldIcon, ToolIcon } from './icons';
+import { Badge, buttonClass, inputClass, JsonBlock, Notice, Spinner, StatusDot } from './ui';
 
 export interface RunAction {
   id: string;
@@ -20,6 +23,17 @@ export interface RunAction {
   paged_at: string | null;
   rejection_reason: string;
   runbook_id: string | null;
+}
+
+/** The AI wants a read-only tool the person has not allowed yet (D19). */
+export interface ToolRequest {
+  id: string;
+  status: 'pending' | 'allowed' | 'denied' | 'done';
+  server: string;
+  tool: string;
+  title: string;
+  arguments: Record<string, unknown>;
+  always: boolean;
 }
 
 interface ActionStatus {
@@ -61,9 +75,14 @@ export interface Run extends RunSummary {
   error: string;
   steps: { stage: string; text: string }[];
   actions: RunAction[];
+  tool_requests?: ToolRequest[];
 }
 
-export const isActive = (run: RunSummary | null) => run?.status === 'queued' || run?.status === 'running';
+/** Still working: queued, running, or paused mid-way for tool permission (no answer yet). */
+export const isActive = (run: RunSummary | Run | null) =>
+  run?.status === 'queued' ||
+  run?.status === 'running' ||
+  (run?.status === 'waiting_approval' && 'answer' in run && !run.answer && Boolean(run.tool_requests?.length));
 
 /** Also follow a finished answer while an approved change is still running. */
 export const needsPolling = (run: Run | null) =>
@@ -77,46 +96,54 @@ export const needsPolling = (run: Run | null) =>
     ),
   );
 
-const RISK = ['Reads only', 'Small change', 'Bigger change', 'Dangerous'];
-
 interface Props {
   run: Run;
   canDecide: boolean;
   onChange: () => Promise<void>;
+  /** The question's id. Only the person who asked can allow tools. */
+  queryId?: string;
 }
 
 /** Everything the AI did for one question or alert. All text is shown as plain text. */
-export default function RunView({ run, canDecide, onChange }: Props) {
+export default function RunView({ run, canDecide, onChange, queryId }: Props) {
+  const asking = (run.tool_requests ?? []).filter((r) => r.status === 'pending');
   if (isActive(run)) {
     return (
-      <div role="status">
-        <ul className="space-y-1 text-sm text-gray-500">
-          {run.steps.map((step, i) => {
-            const last = i === run.steps.length - 1;
-            return (
-              <li key={i} className={`flex items-center gap-2 break-words ${last ? 'text-[#1e2030] font-medium' : ''}`}>
-                <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${last ? 'bg-[#e03a55] animate-pulse' : 'bg-gray-300'}`} />
-                {step.text}
+      <div className="space-y-3">
+        <div role="status" aria-live="polite">
+          <ol className="space-y-1.5 text-sm">
+            {run.steps.map((step, i) => {
+              const last = i === run.steps.length - 1;
+              return (
+                <li key={i} className={`flex items-start gap-2.5 break-words ${last ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
+                  <span className="mt-1.5">
+                    <StatusDot tone={last ? 'info' : 'neutral'} live={last} />
+                  </span>
+                  {step.text}
+                </li>
+              );
+            })}
+            {run.steps.length === 0 && (
+              <li className="flex items-center gap-2 text-muted-foreground">
+                <Spinner className="text-primary" /> Waiting to start...
               </li>
-            );
-          })}
-          {run.steps.length === 0 && <li>Waiting to start...</li>}
-        </ul>
+            )}
+          </ol>
+        </div>
+        {asking.map((request) => (
+          <ToolAsk key={request.id} request={request} queryId={queryId} onChange={onChange} />
+        ))}
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      {run.answer && <div className="whitespace-pre-wrap leading-relaxed break-words">{run.answer}</div>}
-      {run.status === 'failed' && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">{run.error}</p>}
-      {run.status === 'cancelled' && <p className="text-sm text-gray-500 italic">Stopped.</p>}
-      {run.answer && !run.grounded && (
-        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
-          This answer names no source, so check it before you rely on it.
-        </p>
-      )}
-      {run.notice && <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg p-3 whitespace-pre-wrap">{run.notice}</p>}
+      {run.answer && <div className="leading-relaxed break-words whitespace-pre-wrap">{run.answer}</div>}
+      {run.status === 'failed' && <Notice text={run.error || 'The investigation failed.'} />}
+      {run.status === 'cancelled' && <p className="text-sm text-muted-foreground italic">Stopped.</p>}
+      {run.answer && !run.grounded && <Notice kind="warning" text="This answer names no source, so check it before you rely on it." />}
+      {run.notice && <p className="rounded-md border bg-muted p-3 text-sm whitespace-pre-wrap">{run.notice}</p>}
       {run.actions.map((action) => (
         <Proposal key={action.id} action={action} canDecide={canDecide} onChange={onChange} />
       ))}
@@ -127,28 +154,81 @@ export default function RunView({ run, canDecide, onChange }: Props) {
 
 function Sources({ sources }: { sources: Source[] }) {
   return (
-    <details className="text-sm">
-      <summary className="cursor-pointer text-gray-600 font-medium">Sources ({sources.length})</summary>
+    <details className="group text-sm">
+      <summary className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm font-medium text-muted-foreground hover:text-foreground">
+        <InfoIcon /> Sources ({sources.length})
+      </summary>
       <ul className="mt-2 space-y-2">
         {sources.map((s) => (
-          <li key={s.id} className="border border-gray-200 rounded-lg p-3 bg-gray-50">
-            <p className="font-medium text-[#1e2030] break-words">
-              [{s.id}] {s.label}
-              {s.failed && <span className="ml-2 text-red-700">did not work</span>}
-              {!s.cited && !s.failed && <span className="ml-2 text-gray-500 font-normal">not used in the answer</span>}
-            </p>
+          <li key={s.id} className="rounded-md border bg-card p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs text-muted-foreground">[{s.id}]</span>
+              <span className="font-medium break-words">{s.label}</span>
+              {s.kind === 'tool' ? <Badge>Tool</Badge> : <Badge tone="info">Knowledge</Badge>}
+              {s.failed && <Badge tone="destructive">Did not work</Badge>}
+              {!s.cited && !s.failed && <Badge>Not used in the answer</Badge>}
+            </div>
             {s.url && (
-              <a href={s.url} target="_blank" rel="noreferrer" className="text-xs text-blue-700 underline break-all">
-                Open source
+              <a href={s.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">
+                Open source <ExternalIcon />
               </a>
             )}
-            {s.arguments && <p className="text-xs text-gray-600 font-mono break-all mt-1">{JSON.stringify(s.arguments)}</p>}
-            {s.time && <p className="text-xs text-gray-500 mt-1">Read {new Date(s.time).toLocaleString()}</p>}
-            <pre className="mt-2 text-xs text-gray-700 whitespace-pre-wrap break-all max-h-48 overflow-y-auto">{s.excerpt}</pre>
+            {s.arguments && <p className="mt-1 font-mono text-xs break-all text-muted-foreground">{JSON.stringify(s.arguments)}</p>}
+            {s.time && <p className="mt-1 text-xs text-muted-foreground">Read {dateTime(s.time)}</p>}
+            {s.excerpt && <pre className="mt-2 max-h-48 overflow-y-auto text-xs break-all whitespace-pre-wrap text-muted-foreground">{s.excerpt}</pre>}
           </li>
         ))}
       </ul>
     </details>
+  );
+}
+
+function ToolAsk({ request, queryId, onChange }: { request: ToolRequest; queryId?: string; onChange: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const answer = async (decision: 'once' | 'always' | 'deny') => {
+    if (!queryId) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/query/${queryId}/tools/${request.id}/`, 'POST', { decision });
+      await onChange();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border border-info/40 bg-info/5 p-4 text-sm" role="group" aria-label={`Allow ${request.server}: ${request.tool}?`}>
+      <p className="flex items-center gap-2 font-semibold text-info">
+        <ToolIcon /> Allow this tool?
+      </p>
+      <p className="break-words">
+        {request.server}: <span className="font-mono">{request.tool}</span>
+        {request.title && <span className="text-muted-foreground"> · {request.title}</span>}
+      </p>
+      <p className="text-muted-foreground">The AI wants to read with your account. It cannot change anything with this tool.</p>
+      <JsonBlock value={request.arguments} label="Tool inputs" className="max-h-48" />
+      {queryId ? (
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button type="button" onClick={() => answer('once')} disabled={busy} className={buttonClass('primary')}>
+            Allow once
+          </button>
+          <button type="button" onClick={() => answer('always')} disabled={busy} title="Saved for you only. You will not be asked again for this tool." className={buttonClass('secondary')}>
+            Always allow
+          </button>
+          <button type="button" onClick={() => answer('deny')} disabled={busy} className={buttonClass('ghost')}>
+            Don&apos;t allow
+          </button>
+        </div>
+      ) : (
+        <p className="text-muted-foreground italic">Only the person who asked can allow this.</p>
+      )}
+      <Notice text={error} />
+    </div>
   );
 }
 
@@ -163,7 +243,19 @@ function actionLabel(status: RunAction['status']) {
   return 'Waiting for your decision.';
 }
 
-function Proposal({ action, canDecide, onChange }: { action: RunAction; canDecide: boolean; onChange: () => Promise<void> }) {
+const STATUS_TONE: Record<RunAction['status'], 'neutral' | 'success' | 'warning' | 'destructive' | 'info'> = {
+  pending: 'warning',
+  approved: 'info',
+  executing: 'info',
+  executed: 'success',
+  rejected: 'neutral',
+  failed: 'destructive',
+  undone: 'neutral',
+  undo_failed: 'destructive',
+};
+
+/** A change the AI suggested: approve, edit, reject, then follow the run and offer undo. */
+export function Proposal({ action, canDecide, onChange }: { action: RunAction; canDecide: boolean; onChange: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
@@ -258,89 +350,106 @@ function Proposal({ action, canDecide, onChange }: { action: RunAction; canDecid
   const failure = (status.execution_result?.error as string) || '';
   const paged = Boolean(status.paged_at);
 
+  const risk = riskOf(action.risk_tier);
+
   return (
-    <div className="p-4 bg-yellow-50/50 border border-yellow-200 rounded-lg text-sm">
-      <p className="font-bold text-yellow-800">Suggested change</p>
-      <p className="mt-1 text-[#1e2030] break-words">
-        {action.server}: {action.tool} · risk {action.risk_tier} ({RISK[action.risk_tier]})
+    <div className="space-y-3 rounded-lg border border-warning/40 bg-warning/5 p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex items-center gap-2 font-semibold text-warning">
+          <ShieldIcon /> Suggested change
+        </span>
+        <Badge tone={risk.tone}>
+          Risk {action.risk_tier} · {risk.label}
+        </Badge>
+        <Badge tone={STATUS_TONE[status.status]}>
+          {working && <Spinner />}
+          {actionLabel(status.status)}
+        </Badge>
+      </div>
+      <p className="break-words">
+        {action.server}: <span className="font-mono">{action.tool}</span>
       </p>
-      <p className="mt-1 text-gray-600">{actionLabel(status.status)}</p>
 
       {editing ? (
-        <div className="mt-2">
-          <label className="text-xs font-bold text-gray-700" htmlFor={`args-${action.id}`}>Inputs (JSON)</label>
-          <textarea
-            id={`args-${action.id}`}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            rows={8}
-            className="mt-1 w-full text-xs font-mono bg-white border border-yellow-300 rounded p-2"
-          />
-          <p className="mt-1 text-xs text-gray-500">The risk is checked again for the new inputs. The tool cannot be changed.</p>
-        </div>
+        <label className="block space-y-1">
+          <span className="text-xs font-semibold">Inputs (JSON)</span>
+          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={8} className={`${inputClass} font-mono text-xs`} />
+          <span className="block text-xs text-muted-foreground">The risk is checked again for the new inputs. The tool cannot be changed.</span>
+        </label>
       ) : (
-        <pre className="mt-2 text-xs bg-white border border-yellow-200 rounded p-2 whitespace-pre-wrap break-all max-h-60 overflow-y-auto">{JSON.stringify(action.arguments, null, 2)}</pre>
+        <JsonBlock value={action.arguments} label="Change inputs" className="max-h-60" />
       )}
 
       {status.status === 'pending' && canDecide && (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           {editing ? (
             <>
-              <button onClick={save} disabled={busy} className="px-4 py-2 bg-[#e03a55] hover:bg-[#c42f48] text-white rounded font-bold disabled:opacity-50">
+              <button type="button" onClick={save} disabled={busy} className={buttonClass('primary')}>
                 {busy ? 'Saving…' : 'Save inputs'}
               </button>
-              <button onClick={() => { setEditing(false); setDraft(JSON.stringify(action.arguments, null, 2)); }} disabled={busy} className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded font-bold disabled:opacity-50">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(false);
+                  setDraft(JSON.stringify(action.arguments, null, 2));
+                }}
+                disabled={busy}
+                className={buttonClass('secondary')}
+              >
                 Cancel
               </button>
             </>
           ) : (
             <>
-              <button onClick={approve} disabled={busy} className="px-4 py-2 bg-[#1e2030] hover:bg-black text-white rounded font-bold disabled:opacity-50">
+              <button type="button" onClick={approve} disabled={busy} className={buttonClass('primary')}>
                 {busy ? 'Approving…' : 'Approve and run'}
               </button>
-              <button onClick={() => setEditing(true)} disabled={busy} className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded font-bold disabled:opacity-50">
+              <button type="button" onClick={() => setEditing(true)} disabled={busy} className={buttonClass('secondary')}>
                 Edit inputs
               </button>
-              <button onClick={reject} disabled={busy} className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded font-bold disabled:opacity-50">
+              <button type="button" onClick={reject} disabled={busy} className={buttonClass('ghost')}>
                 Reject
               </button>
             </>
           )}
         </div>
       )}
-      {status.status === 'pending' && !canDecide && (
-        <p className="mt-2 text-gray-600 italic">An admin or engineer can approve this.</p>
-      )}
+      {status.status === 'pending' && !canDecide && <p className="text-muted-foreground italic">An admin or engineer can approve this.</p>}
 
       {status.status === 'executed' && (
-        <div className="mt-2 text-gray-700">
-          <p>Check: {verification === 'passed' ? 'passed' : verification === 'failed' ? 'failed' : 'not available'}</p>
+        <div className="space-y-2">
+          <p>
+            Check:{' '}
+            {verification === 'passed' ? <Badge tone="success">passed</Badge> : verification === 'failed' ? <Badge tone="destructive">failed</Badge> : <Badge>not available</Badge>}
+          </p>
           {Object.keys(status.execution_result ?? {}).length > 0 && (
-            <details className="mt-1">
-              <summary className="cursor-pointer text-xs text-gray-600">Result</summary>
-              <pre className="mt-1 text-xs bg-white border border-yellow-200 rounded p-2 whitespace-pre-wrap break-all max-h-60 overflow-y-auto">{JSON.stringify(status.execution_result, null, 2)}</pre>
+            <details>
+              <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">Result</summary>
+              <JsonBlock value={status.execution_result} label="Change result" className="mt-1 max-h-60" />
             </details>
           )}
           {status.undo_status === 'available' && canDecide && (
-            <button onClick={undo} disabled={busy} className="mt-2 px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded font-bold disabled:opacity-50">
+            <button type="button" onClick={undo} disabled={busy} className={buttonClass('secondary')}>
               {busy ? 'Undoing…' : 'Undo this change'}
             </button>
           )}
-          {status.undo_status === 'running' && <p className="mt-2 text-gray-600">Undoing…</p>}
-          {status.undo_status === 'failed' && <p className="mt-2 text-red-700">The undo failed. The on-call person was paged.</p>}
+          {status.undo_status === 'running' && <p className="text-muted-foreground">Undoing…</p>}
+          {status.undo_status === 'failed' && <p className="text-destructive">The undo failed. The on-call person was paged.</p>}
         </div>
       )}
 
       {status.status === 'failed' && (
-        <div className="mt-2 text-red-700">
-          <p>{failure || 'The tool reported a failure.'}</p>
-          {paged && <p className="text-xs mt-1">The on-call person was paged.</p>}
+        <div className="text-destructive">
+          <p className="flex items-center gap-2">
+            <AlertIcon /> {failure || 'The tool reported a failure.'}
+          </p>
+          {paged && <p className="mt-1 text-xs">The on-call person was paged.</p>}
         </div>
       )}
-      {status.status === 'undo_failed' && <p className="mt-2 text-red-700">The undo failed. The on-call person was paged.</p>}
-      {status.status === 'rejected' && action.rejection_reason && <p className="mt-2 text-gray-600 italic">{action.rejection_reason}</p>}
-      {status.retry_count > 0 && <p className="mt-1 text-xs text-gray-500">Tried {status.retry_count + 1} times.</p>}
-      {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
+      {status.status === 'undo_failed' && <p className="text-destructive">The undo failed. The on-call person was paged.</p>}
+      {status.status === 'rejected' && action.rejection_reason && <p className="text-muted-foreground italic">{action.rejection_reason}</p>}
+      {status.retry_count > 0 && <p className="text-xs text-muted-foreground">Tried {status.retry_count + 1} times.</p>}
+      <Notice text={error} />
     </div>
   );
 }

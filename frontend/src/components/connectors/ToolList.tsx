@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { SearchIcon } from '@/components/icons';
+import { Badge, buttonClass, inputClass, JsonBlock, LoadingState, Notice, Spinner } from '@/components/ui';
+import { RISK, riskOf } from '@/lib/format';
 import { api, ApiError, errorText } from '@/utils/api';
-import { input, Notice, plainButton, primaryButton, Server, Tool } from './shared';
+import type { Server, Tool } from './shared';
 
-const TIERS = ['0: Reads only', '1: Small change', '2: Bigger change', '3: Dangerous'];
 const STATUS = { new: 'New', reviewed: 'Reviewed', changed: 'Changed since review', missing: 'No longer offered' };
 
 interface Props {
@@ -37,22 +39,25 @@ export default function ToolList({ server, isAdmin, canRun, onChange }: Props) {
     await Promise.all([load(), onChange()]);
   };
 
-  if (!tools) return <div className="mt-4">{error ? <Notice text={error} /> : <p className="text-sm text-gray-400">Loading tools...</p>}</div>;
+  if (!tools) return <div className="mt-4">{error ? <Notice text={error} /> : <LoadingState label="Loading tools…" />}</div>;
 
   const words = search.trim().toLowerCase();
   const shown = tools.filter((t) => `${t.name} ${t.title} ${t.description}`.toLowerCase().includes(words));
   return (
-    <div className="mt-4 space-y-3">
+    <div className="mt-4 space-y-3 border-t pt-4">
       <Notice text={error} />
       {isAdmin && (
-        <p className="text-sm text-gray-400">
-          All tools start off. Read what a tool does, choose its risk, then allow it. Only risk 0 can run now; the rest need approval, which is not built yet.
+        <p className="text-sm text-muted-foreground">
+          You do not have to allow tools here. When the AI needs a read-only tool, it asks the person in the chat (Allow once, Always allow, or Don&apos;t allow). Allowing a tool here at risk 0 lets the AI use it for everyone without asking, including for alerts. Turning a reviewed tool off blocks it for everyone. Tools that change things always need a person&apos;s approval of the exact inputs.
         </p>
       )}
       {tools.length > 5 && (
-        <input type="search" className={input} aria-label={`Search ${server.name} tools`} placeholder="Search tools" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="relative">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground" />
+          <input type="search" className={`${inputClass} pl-9`} aria-label={`Search ${server.name} tools`} placeholder="Search tools" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
       )}
-      {shown.length === 0 && <p className="text-sm text-gray-400">{tools.length ? 'No tool matches.' : 'No tools are allowed yet.'}</p>}
+      {shown.length === 0 && <p className="text-sm text-muted-foreground">{tools.length ? 'No tool matches.' : 'No tools are allowed yet.'}</p>}
       <ul className="space-y-3">
         {shown.map((tool) => (
           <ToolRow key={`${tool.id}-${tool.fingerprint}-${tool.allowed}-${tool.risk_tier}`} tool={tool} isAdmin={isAdmin} canRun={canRun} onChange={changed} />
@@ -68,7 +73,7 @@ function ToolRow({ tool, isAdmin, canRun, onChange }: { tool: Tool; isAdmin: boo
   const [error, setError] = useState('');
   const [trying, setTrying] = useState(false);
   const [inputs, setInputs] = useState('{}');
-  const [result, setResult] = useState('');
+  const [result, setResult] = useState<unknown>(null);
 
   const save = async (allowed: boolean) => {
     setBusy(true);
@@ -86,7 +91,7 @@ function ToolRow({ tool, isAdmin, canRun, onChange }: { tool: Tool; isAdmin: boo
   const runTool = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
-    setResult('');
+    setResult(null);
     let parsed: unknown;
     try {
       parsed = JSON.parse(inputs);
@@ -96,8 +101,7 @@ function ToolRow({ tool, isAdmin, canRun, onChange }: { tool: Tool; isAdmin: boo
     }
     setBusy(true);
     try {
-      const reply = await api<{ is_error: boolean }>(`/mcp/tools/${tool.id}/call/`, 'POST', { arguments: parsed });
-      setResult(JSON.stringify(reply, null, 2));
+      setResult(await api<{ is_error: boolean }>(`/mcp/tools/${tool.id}/call/`, 'POST', { arguments: parsed }));
     } catch (err) {
       setError(errorText(err));
       if (err instanceof ApiError && ['tool_changed', 'needs_sign_in'].includes(err.code)) await onChange();
@@ -110,40 +114,49 @@ function ToolRow({ tool, isAdmin, canRun, onChange }: { tool: Tool; isAdmin: boo
     tool.annotations.read_only_hint === true && 'says it only reads',
     tool.annotations.destructive_hint === true && 'says it can destroy data',
   ].filter(Boolean);
+  const risk = riskOf(tool.risk_tier);
 
   return (
-    <li className="bg-[#161722] border border-gray-700/50 rounded-lg p-4">
+    <li className="rounded-md border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-mono text-sm text-white break-all">{tool.name}</h3>
-        <span className={`text-xs ${tool.allowed ? 'text-green-400' : tool.status === 'reviewed' ? 'text-gray-400' : 'text-amber-300'}`}>
-          {tool.allowed ? `Allowed · risk ${tool.risk_tier}` : tool.status === 'reviewed' ? 'Off' : STATUS[tool.status]}
-        </span>
+        <h3 className="font-mono text-sm font-medium break-all">{tool.name}</h3>
+        {tool.allowed ? (
+          <Badge tone={risk.tone}>Allowed · {risk.label}</Badge>
+        ) : tool.status === 'reviewed' ? (
+          <Badge>Off</Badge>
+        ) : (
+          <Badge tone="warning">{STATUS[tool.status]}</Badge>
+        )}
       </div>
       {/* This text comes from the server. It is shown as plain text only. */}
-      <p className="text-sm text-gray-400 mt-2 whitespace-pre-wrap break-words max-h-60 overflow-y-auto">{tool.description || 'No description.'}</p>
-      {hints.length > 0 && <p className="text-xs text-gray-400 mt-2">The server {hints.join(' and ')}.</p>}
-      <details className="mt-2 text-xs text-gray-400">
-        <summary className="cursor-pointer">Inputs</summary>
-        <pre className="mt-2 p-3 bg-[#1e2030] rounded overflow-x-auto max-h-72">{JSON.stringify(tool.input_schema, null, 2)}</pre>
+      <p className="mt-2 max-h-60 overflow-y-auto text-sm whitespace-pre-wrap break-words text-muted-foreground">{tool.description || 'No description.'}</p>
+      {hints.length > 0 && <p className="mt-2 text-xs text-muted-foreground">The server {hints.join(' and ')}.</p>}
+      <details className="mt-2 text-xs text-muted-foreground">
+        <summary className="w-fit cursor-pointer rounded-sm hover:text-foreground">Inputs</summary>
+        <div className="mt-2">
+          <JsonBlock value={tool.input_schema} label={`Inputs of ${tool.name}`} />
+        </div>
       </details>
 
       {isAdmin && tool.status !== 'missing' && (
-        <div className="flex flex-wrap items-center gap-2 mt-3">
-          <label className="text-sm text-gray-300">
-            Risk{' '}
-            <select className="bg-[#1e2030] text-white text-sm border border-gray-600 rounded px-2 py-1.5 ml-1" value={tier} onChange={(e) => setTier(Number(e.target.value))}>
-              {TIERS.map((label, i) => (
-                <option key={label} value={i}>{label}</option>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-sm">
+            Risk
+            <select className={`${inputClass} w-auto py-1.5`} value={tier} onChange={(e) => setTier(Number(e.target.value))}>
+              {RISK.map((r, i) => (
+                <option key={r.label} value={i}>
+                  {i}: {r.label}
+                </option>
               ))}
             </select>
           </label>
           {(!tool.allowed || tier !== tool.risk_tier) && (
-            <button className={primaryButton} disabled={busy} onClick={() => save(true)} aria-label={`${tool.allowed ? 'Save' : 'Allow'} ${tool.name}`}>
+            <button type="button" className={buttonClass('primary', 'sm')} disabled={busy} onClick={() => save(true)} aria-label={`${tool.allowed ? 'Save' : 'Allow'} ${tool.name}`}>
               {tool.allowed ? 'Save' : 'Allow'}
             </button>
           )}
           {(tool.allowed || tool.status !== 'reviewed') && (
-            <button className={plainButton} disabled={busy} onClick={() => save(false)} aria-label={`${tool.allowed ? 'Turn off' : 'Keep off'} ${tool.name}`}>
+            <button type="button" className={buttonClass('secondary', 'sm')} disabled={busy} onClick={() => save(false)} aria-label={`${tool.allowed ? 'Turn off' : 'Keep off'} ${tool.name}`}>
               {tool.allowed ? 'Turn off' : 'Keep off'}
             </button>
           )}
@@ -152,21 +165,30 @@ function ToolRow({ tool, isAdmin, canRun, onChange }: { tool: Tool; isAdmin: boo
 
       {tool.allowed && tool.risk_tier === 0 && canRun && (
         <div className="mt-3">
-          <button className="text-sm text-rose-400 hover:text-rose-300" aria-expanded={trying} onClick={() => setTrying(!trying)}>
+          <button type="button" className="rounded-sm text-sm font-medium text-primary hover:underline" aria-expanded={trying} onClick={() => setTrying(!trying)}>
             {trying ? 'Close' : 'Try it'}
           </button>
           {trying && (
             <form onSubmit={runTool} className="mt-2 space-y-2">
-              <textarea className={`${input} font-mono`} rows={3} aria-label={`Inputs for ${tool.name}`} value={inputs} onChange={(e) => setInputs(e.target.value)} />
-              <button className={primaryButton} disabled={busy}>{busy ? 'Running...' : 'Run'}</button>
+              <textarea className={`${inputClass} font-mono`} rows={3} aria-label={`Inputs for ${tool.name}`} value={inputs} onChange={(e) => setInputs(e.target.value)} />
+              <button className={buttonClass('primary', 'sm')} disabled={busy}>
+                {busy && <Spinner />}
+                {busy ? 'Running…' : 'Run'}
+              </button>
             </form>
           )}
         </div>
       )}
-      <div className="mt-2">
-        <Notice text={error} />
-      </div>
-      {result && <pre className="mt-2 p-3 bg-[#1e2030] rounded text-xs text-gray-200 overflow-auto max-h-96 whitespace-pre-wrap break-words">{result}</pre>}
+      {error && (
+        <div className="mt-2">
+          <Notice text={error} />
+        </div>
+      )}
+      {result !== null && (
+        <div className="mt-2">
+          <JsonBlock value={result} label={`Result of ${tool.name}`} className="max-h-96" />
+        </div>
+      )}
     </li>
   );
 }
