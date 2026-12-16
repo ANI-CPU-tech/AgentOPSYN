@@ -1,7 +1,7 @@
 {
   "name": "agentopsyn",
-  "displayName": "AgentOPSYN",
-  "description": "Ask AgentOPSYN about an incident without leaving VS Code.",
+  "displayName": "RunWISE",
+  "description": "Ask RunWISE about an incident without leaving VS Code.",
   "version": "0.1.0",
   "publisher": "agentopsyn",
   "engines": {
@@ -17,20 +17,20 @@
     "commands": [
       {
         "command": "agentopsyn.ask",
-        "title": "AgentOPSYN: Ask a question"
+        "title": "RunWISE: Ask a question"
       },
       {
         "command": "agentopsyn.setApiKey",
-        "title": "AgentOPSYN: Set API key"
+        "title": "RunWISE: Set API key"
       }
     ],
     "configuration": {
-      "title": "AgentOPSYN",
+      "title": "RunWISE",
       "properties": {
         "agentopsyn.apiUrl": {
           "type": "string",
           "default": "http://localhost:8000/api",
-          "description": "AgentOPSYN API address."
+          "description": "RunWISE API address."
         }
       }
     }

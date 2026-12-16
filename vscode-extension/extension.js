@@ -13,8 +13,8 @@ async function apiKey(context, askIfMissing) {
   let key = await context.secrets.get(KEY);
   if (!key && askIfMissing) {
     key = await vscode.window.showInputBox({
-      title: 'AgentOPSYN API key',
-      prompt: 'Create a personal key on the AgentOPSYN website. It keeps your own role.',
+      title: 'RunWISE API key',
+      prompt: 'Create a personal key on the RunWISE website. It keeps your own role.',
       password: true,
       ignoreFocusOut: true,
     });
@@ -34,7 +34,7 @@ async function request(path, options, key) {
   });
   const data = await reply.json().catch(() => ({}));
   if (!reply.ok) {
-    throw new Error(data.detail || `AgentOPSYN returned HTTP ${reply.status}.`);
+    throw new Error(data.detail || `RunWISE returned HTTP ${reply.status}.`);
   }
   return data;
 }
@@ -42,7 +42,7 @@ async function request(path, options, key) {
 function showAnswer(query) {
   const panel = vscode.window.createWebviewPanel(
     'agentopsynAnswer',
-    'AgentOPSYN answer',
+    'RunWISE answer',
     vscode.ViewColumn.Beside,
     { enableScripts: false },
   );
@@ -76,7 +76,8 @@ function escapeHtml(value) {
 }
 
 async function waitForAnswer(key, id) {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  // A question may run for 4 minutes (AI_RUN_MAX_SECONDS) after waiting in the queue.
+  for (let attempt = 0; attempt < 240; attempt += 1) {
     const query = await request(`/query/${id}/`, { method: 'GET' }, key);
     const status = query.run?.status;
     if (status === 'done' || status === 'failed' || status === 'waiting_approval') {
@@ -91,13 +92,13 @@ async function ask(context) {
   const key = await apiKey(context, true);
   if (!key) return;
   const text = await vscode.window.showInputBox({
-    title: 'Ask AgentOPSYN',
+    title: 'Ask RunWISE',
     prompt: 'What broke, and what do you want to know?',
     ignoreFocusOut: true,
   });
   if (!text) return;
   await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: 'AgentOPSYN is investigating...' },
+    { location: vscode.ProgressLocation.Notification, title: 'RunWISE is investigating...' },
     async () => {
       try {
         const started = await request(
@@ -108,7 +109,7 @@ async function ask(context) {
         const answer = await waitForAnswer(key, started.id);
         showAnswer(answer);
       } catch (error) {
-        vscode.window.showErrorMessage(error.message || 'AgentOPSYN could not answer.');
+        vscode.window.showErrorMessage(error.message || 'RunWISE could not answer.');
       }
     },
   );
@@ -119,13 +120,13 @@ function activate(context) {
     vscode.commands.registerCommand('agentopsyn.ask', () => ask(context)),
     vscode.commands.registerCommand('agentopsyn.setApiKey', async () => {
       const key = await vscode.window.showInputBox({
-        title: 'AgentOPSYN API key',
+        title: 'RunWISE API key',
         password: true,
         ignoreFocusOut: true,
       });
       if (key) {
         await context.secrets.store(KEY, key);
-        vscode.window.showInformationMessage('AgentOPSYN key saved in VS Code secrets.');
+        vscode.window.showInformationMessage('RunWISE key saved in VS Code secrets.');
       }
     }),
   );
