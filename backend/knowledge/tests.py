@@ -1,3 +1,4 @@
+import threading
 import uuid
 from unittest import mock
 
@@ -56,6 +57,20 @@ class EmbeddingTaskTests(TestCase):
         self.assertGreaterEqual(rows.count(), 1)
         self.assertEqual(len(rows.first().embedding_v2), 1024)
         self.assertIn("bge-m3", rows.first().embedding_model)
+
+    def test_embedding_waits_for_the_model_without_holding_a_worker(self):
+        event = self.event("checkout is slow")
+        with mock.patch.object(
+            tasks, "get_model", side_effect=tasks.ModelNotReady
+        ), mock.patch.object(
+            tasks.chunk_and_embed, "retry", side_effect=RuntimeError("retry")
+        ) as retry:
+            with self.assertRaisesMessage(RuntimeError, "retry"):
+                tasks.chunk_and_embed.run(event_id=str(event.id), source_type="event")
+        self.assertEqual(retry.call_args.kwargs["countdown"], 60)
+        event.refresh_from_db()
+        self.assertEqual(event.embedding_status, "pending")
+        self.assertFalse(Embedding.objects.filter(event=event).exists())
 
     def test_runbook_is_indexed_with_its_title(self):
         runbook = Runbook.objects.create(
@@ -160,6 +175,29 @@ class HybridSearchTests(TestCase):
             result = retriever.hybrid_search("webhook timeout", str(self.org.id))
         self.assertTrue(result["results"])
         self.assertEqual(result["keyword_candidates"], 1)
+
+    def test_search_does_not_wait_for_the_model_download(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_load(name):
+            started.set()
+            release.wait(5)
+            return mock.Mock()
+
+        with mock.patch.object(tasks, "_model", None), mock.patch.object(
+            tasks, "_loader", None
+        ), mock.patch.object(tasks, "SentenceTransformer", side_effect=slow_load):
+            result = retriever.hybrid_search("checkout pods", str(self.org.id))
+            self.assertTrue(started.wait(5))
+            # Keyword results come back while the model is still loading.
+            self.assertTrue(result["results"])
+            self.assertEqual(result["vector_candidates"], 0)
+            with self.assertRaises(tasks.ModelNotReady):
+                tasks.get_model(wait=False)
+            release.set()
+            tasks._loader.join(5)
+            self.assertIsNotNone(tasks.get_model(wait=False))
 
     def test_rrf_prefers_a_result_near_the_top_of_both_lists(self):
         scores = retriever.reciprocal_rank_fusion(["a", "b", "c"], ["b", "c"], k=60)

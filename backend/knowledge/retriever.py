@@ -24,9 +24,10 @@ MMR_LAMBDA = 0.7
 
 
 def encode_query(query: str) -> list:
+    """Raises ModelNotReady instead of waiting for a first-time download."""
     from .tasks import get_model
 
-    model = get_model()
+    model = get_model(wait=False)
     vector = model.encode([query])[0]
     return vector.tolist() if hasattr(vector, "tolist") else list(vector)
 
@@ -173,8 +174,12 @@ def hybrid_search(
     vector_limit = int(getattr(settings, "KNOWLEDGE_VECTOR_CANDIDATES", 50))
     keyword_limit = int(getattr(settings, "KNOWLEDGE_KEYWORD_CANDIDATES", 50))
     query_vector = None
+    from .tasks import ModelNotReady
+
     try:
         query_vector = encode_query(query)
+    except ModelNotReady:
+        logger.info("Search model not loaded yet; using keywords only")
     except Exception:
         # Keyword search still works if the model is not downloaded yet.
         logger.exception("Could not encode the search query; using keywords only")

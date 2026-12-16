@@ -1,5 +1,5 @@
 import numpy as np
-from knowledge.tasks import get_model
+from knowledge.tasks import ModelNotReady, get_model
 
 
 DUPLICATE_THRESHOLD = 0.95  # cosine similarity above this = duplicate
@@ -14,7 +14,12 @@ def find_duplicate(new_content: str, org_id: str):
     from .models import Runbook
     from knowledge.models import Embedding
 
-    model = get_model()
+    try:
+        model = get_model(wait=False)
+    except ModelNotReady:
+        # The new runbook is a draft an admin reviews (B-6), so a missed
+        # duplicate is caught there; do not hold a worker thread.
+        return None
     new_vector = model.encode([new_content])[0]
 
     # Get all runbook embeddings for this org

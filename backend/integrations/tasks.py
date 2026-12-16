@@ -1,4 +1,3 @@
-import time
 import random
 from celery import shared_task
 from celery.utils.log import get_task_logger
@@ -338,7 +337,7 @@ def _slack_answer_text(run) -> str:
     elif run.status == "waiting_approval":
         text = (
             (run.answer or "").strip()
-            + "\n\nA change is waiting for approval on the AgentOPSYN website."
+            + "\n\nA change is waiting for approval on the RunWISE website."
         ).strip()
     else:
         text = run.error or "The question could not be answered."
@@ -365,42 +364,52 @@ def _post_slack(response_url: str, text: str) -> bool:
         return False
 
 
-@shared_task
-def post_slack_answer(run_id: str, response_url: str):
-    """Wait for one run, then send its answer back to the Slack command."""
+SLACK_POLL_SECONDS = 3
+SLACK_RESPONSE_PREFIX = "https://hooks.slack.com/"
+
+
+def _slack_polls():
+    # Long enough for the slowest allowed run, plus time in the queue.
+    return (settings.AI_RUN_MAX_SECONDS + 120) // SLACK_POLL_SECONDS
+
+
+def _finished_run(task, run_id):
+    """The run once it has an answer. Otherwise checks again later without
+    holding a worker thread: approved actions share these threads."""
     from agent.models import AgentRun
 
-    for _ in range(60):
-        run = AgentRun.objects.filter(pk=run_id).first()
-        if run is None:
-            return False
-        if run.status in AgentRun.FINAL or run.status == "waiting_approval":
-            return _post_slack(response_url, _slack_answer_text(run))
-        time.sleep(2)
-    _post_slack(
-        response_url,
-        "This is taking longer than usual. Open AgentOPSYN to see the answer.",
-    )
-    return False
+    run = AgentRun.objects.filter(pk=run_id).first()
+    if run is None or run.status in AgentRun.FINAL or run.status == "waiting_approval":
+        return run
+    if task.request.retries >= _slack_polls():
+        return "late"
+    raise task.retry(countdown=SLACK_POLL_SECONDS, max_retries=_slack_polls())
 
 
-@shared_task
-def post_slack_channel_answer(run_id: str, channel: str, thread_ts: str = ""):
-    """Wait for one run, then post its answer in the channel that asked."""
-    from agent.models import AgentRun
+LATE = "This is taking longer than usual. Open RunWISE to see the answer."
 
-    for _ in range(60):
-        run = AgentRun.objects.filter(pk=run_id).first()
-        if run is None:
-            return False
-        if run.status in AgentRun.FINAL or run.status == "waiting_approval":
-            return post_slack_message(channel, _slack_answer_text(run), thread_ts)
-        time.sleep(2)
-    return post_slack_message(
-        channel,
-        "This is taking longer than usual. Open AgentOPSYN to see the answer.",
-        thread_ts,
-    )
+
+@shared_task(bind=True)
+def post_slack_answer(self, run_id: str, response_url: str):
+    """Send one run's answer back to the Slack command that asked."""
+    # The address comes from a signed Slack request; still never post elsewhere.
+    if not response_url.startswith(SLACK_RESPONSE_PREFIX):
+        logger.warning("Refusing a Slack reply address outside Slack.")
+        return False
+    run = _finished_run(self, run_id)
+    if run is None:
+        return False
+    return _post_slack(response_url, LATE if run == "late" else _slack_answer_text(run))
+
+
+@shared_task(bind=True)
+def post_slack_channel_answer(self, run_id: str, channel: str, thread_ts: str = ""):
+    """Post one run's answer in the channel that asked."""
+    run = _finished_run(self, run_id)
+    if run is None:
+        return False
+    text = LATE if run == "late" else _slack_answer_text(run)
+    return post_slack_message(channel, text, thread_ts)
 
 
 @shared_task

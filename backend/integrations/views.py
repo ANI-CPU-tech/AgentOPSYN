@@ -135,7 +135,7 @@ class SignedWebhookView(APIView):
                 {
                     "response_type": "ephemeral",
                     "text": (
-                        "Your Slack account is not linked to AgentOPSYN. Ask an "
+                        "Your Slack account is not linked to RunWISE. Ask an "
                         "admin to link it on the Connectors page."
                     ),
                 },
@@ -216,7 +216,7 @@ class SignedWebhookView(APIView):
 
 
 class SlackUserView(APIView):
-    """Admins link a Slack account to an AgentOPSYN person, one per company."""
+    """Admins link a Slack account to a RunWISE person, one per company."""
 
     permission_classes = [IsAdmin]
 

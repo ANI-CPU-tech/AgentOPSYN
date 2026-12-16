@@ -380,6 +380,50 @@ class SlackCommandTests(TestCase):
         notify.delay.assert_called_once()
 
 
+class SlackReplyTaskTests(TestCase):
+    URL = "https://hooks.slack.com/commands/T1/1/abc"
+
+    def setUp(self):
+        self.org = Organization.objects.create(name="One", slug="slack-reply")
+        self.user = User.objects.create_user(
+            email="eng@reply.test", password="pw", org=self.org, role="engineer"
+        )
+        self.run = AgentRun.objects.create(
+            org=self.org, user=self.user, trigger="question", input_text="q"
+        )
+
+    def test_waits_without_sleeping_while_the_run_works(self):
+        from . import tasks
+
+        with mock.patch.object(
+            tasks.post_slack_answer, "retry", side_effect=RuntimeError("later")
+        ) as retry, mock.patch.object(tasks, "_post_slack") as post:
+            with self.assertRaisesMessage(RuntimeError, "later"):
+                tasks.post_slack_answer.run(str(self.run.pk), self.URL)
+        post.assert_not_called()
+        # Covers the slowest allowed run, not a fixed two minutes.
+        polls = retry.call_args.kwargs["max_retries"] * tasks.SLACK_POLL_SECONDS
+        self.assertGreater(polls, 240)
+
+    def test_posts_the_answer_when_done(self):
+        from . import tasks
+
+        AgentRun.objects.filter(pk=self.run.pk).update(status="done", answer="It is X.")
+        with mock.patch.object(tasks, "_post_slack", return_value=True) as post:
+            self.assertTrue(tasks.post_slack_answer.run(str(self.run.pk), self.URL))
+        self.assertIn("It is X.", post.call_args.args[1])
+
+    def test_refuses_a_reply_address_outside_slack(self):
+        from . import tasks
+
+        AgentRun.objects.filter(pk=self.run.pk).update(status="done", answer="x")
+        with mock.patch.object(tasks, "_post_slack") as post:
+            self.assertFalse(
+                tasks.post_slack_answer.run(str(self.run.pk), "http://10.0.0.1/x")
+            )
+        post.assert_not_called()
+
+
 class SlackUserAdminTests(TestCase):
     def setUp(self):
         self.org = Organization.objects.create(name="One", slug="slack-admin")

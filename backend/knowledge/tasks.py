@@ -13,16 +13,51 @@ logger = get_task_logger(__name__)
 
 # Load model once at module level — reused across all Celery tasks in this worker.
 _model = None
-_model_lock = threading.Lock()
+_model_lock = threading.Lock()  # Held for the whole (slow) load.
+_loader_lock = threading.Lock()  # Only guards starting the background load.
+_loader = None
+# How many minutes an embedding waits for the first model download.
+MODEL_WAIT_RETRIES = 180
 
 
-def get_model() -> SentenceTransformer:
+class ModelNotReady(Exception):
+    """The search model is still downloading or loading."""
+
+
+def _load():
     global _model
     with _model_lock:
         if _model is None:
             name = getattr(settings, "EMBEDDING_MODEL", "BAAI/bge-m3")
             logger.info("Loading embedding model %s (first time)...", name)
             _model = SentenceTransformer(name)
+    return _model
+
+
+def _load_in_background():
+    try:
+        _load()
+    except Exception:
+        logger.exception("Could not load the embedding model")
+
+
+def get_model(wait: bool = True) -> SentenceTransformer:
+    """The search model. With wait=False, never blocks: the first download is
+    about 2 GB, so web requests and AI steps start it in the background and
+    raise ModelNotReady until it is loaded."""
+    global _loader
+    if _model is not None:
+        return _model
+    if wait:
+        return _load()
+    with _loader_lock:
+        if _model is None and (_loader is None or not _loader.is_alive()):
+            _loader = threading.Thread(
+                target=_load_in_background, name="embedding-model", daemon=True
+            )
+            _loader.start()
+    if _model is None:
+        raise ModelNotReady("The search model is still loading.")
     return _model
 
 
@@ -83,7 +118,13 @@ def chunk_and_embed(
         return
 
     try:
-        model = get_model()
+        # Never hold a worker thread during the first download: approved
+        # actions share these threads. Keyword search works in the meantime.
+        model = get_model(wait=False)
+    except ModelNotReady as exc:
+        raise self.retry(exc=exc, countdown=60, max_retries=MODEL_WAIT_RETRIES)
+
+    try:
         vectors = model.encode(
             chunks,
             batch_size=getattr(settings, "EMBEDDING_BATCH_SIZE", 16),

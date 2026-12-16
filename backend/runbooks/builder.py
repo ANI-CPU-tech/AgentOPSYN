@@ -19,7 +19,7 @@ def generate_runbook_content(org_id, prompt: str) -> str:
         {
             "role": "system",
             "content": (
-                "You are OPSYN. Given a resolved developer query and its answer, "
+                "You are RunWISE. Given a resolved developer query and its answer, "
                 "generate a clear runbook in markdown with these sections:\n"
                 "## Summary\n"
                 "## Problem Description\n"

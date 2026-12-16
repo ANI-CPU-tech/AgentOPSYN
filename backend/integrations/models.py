@@ -87,7 +87,7 @@ class WebhookEndpoint(models.Model):
 
 
 class SlackUser(models.Model):
-    """Links a Slack account to one AgentOPSYN person, with that person's role."""
+    """Links a Slack account to one RunWISE person, with that person's role."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     org = models.ForeignKey(
