@@ -23,6 +23,16 @@ class RunActionSerializer(serializers.Serializer):
     runbook_id = serializers.UUIDField()
 
 
+class ToolRequestSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    status = serializers.CharField()
+    server = serializers.CharField(source="tool.server.name")
+    tool = serializers.CharField(source="tool.name")
+    title = serializers.CharField(source="tool.title")
+    arguments = serializers.JSONField()
+    always = serializers.BooleanField()
+
+
 class RunSummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = AgentRun
@@ -42,6 +52,7 @@ class RunSummarySerializer(serializers.ModelSerializer):
 class AgentRunSerializer(serializers.ModelSerializer):
     steps = serializers.SerializerMethodField()
     actions = serializers.SerializerMethodField()
+    tool_requests = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentRun
@@ -53,6 +64,7 @@ class AgentRunSerializer(serializers.ModelSerializer):
             "error",
             "steps",
             "actions",
+            "tool_requests",
         ]
         read_only_fields = fields
 
@@ -65,6 +77,10 @@ class AgentRunSerializer(serializers.ModelSerializer):
             key=lambda a: a.position or 0,
         )
         return RunActionSerializer(actions, many=True).data
+
+    def get_tool_requests(self, run):
+        requests = run.tool_requests.select_related("tool__server")
+        return ToolRequestSerializer(requests, many=True).data
 
 
 class QueryLogSerializer(serializers.ModelSerializer):

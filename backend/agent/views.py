@@ -1,4 +1,6 @@
+from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -9,7 +11,10 @@ from accounts.permissions import IsAdminOrEngineer
 from runbooks.tasks import generate_runbook
 
 from . import llm, runner
-from .models import AgentRun, QueryLog
+from gateway import audit, service
+from gateway.models import ToolGrant
+
+from .models import AgentRun, QueryLog, ToolRequest
 from .serializers import AgentRunSerializer, QueryLogSerializer, RunSummarySerializer
 
 MAX_QUESTION_CHARS = 4000
@@ -84,6 +89,64 @@ class CancelQueryView(APIView):
         if not runner.cancel(run):
             return _error("This is already finished.", status.HTTP_409_CONFLICT)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ToolRequestView(APIView):
+    """The person who asked answers a tool request in the chat (D19).
+
+    once: this one call. always: saved for this person and this tool version.
+    deny: the AI goes on without it.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk, request_id):
+        decision = request.data.get("decision")
+        if decision not in ("once", "always", "deny"):
+            return _error("decision must be once, always or deny.")
+        with transaction.atomic():
+            asked = get_object_or_404(
+                ToolRequest.objects.select_for_update().select_related(
+                    "tool__server", "run"
+                ),
+                pk=request_id,
+                run__query_log__in=_own_queries(request).filter(pk=pk),
+                user=request.user,
+                org=request.user.org,
+            )
+            if asked.status != "pending":
+                return _error("This was already answered.", status.HTTP_409_CONFLICT)
+            tool = asked.tool
+            if decision != "deny":
+                # The tool must still be the version the person was shown.
+                if not service.can_ask(tool) or tool.fingerprint != asked.fingerprint:
+                    return _error(
+                        "This tool changed or was turned off. Ask again.",
+                        status.HTTP_409_CONFLICT,
+                    )
+                if not tool.server.is_enabled:
+                    return _error("This connector is turned off.", status.HTTP_409_CONFLICT)
+            asked.status = "denied" if decision == "deny" else "allowed"
+            asked.always = decision == "always"
+            asked.decided_at = timezone.now()
+            asked.save(update_fields=["status", "always", "decided_at"])
+            if decision == "always":
+                ToolGrant.objects.update_or_create(
+                    user=request.user,
+                    tool=tool,
+                    defaults={"org": request.user.org, "fingerprint": tool.fingerprint},
+                )
+            audit.record(
+                "tool_permission",
+                request.user,
+                tool.server,
+                tool,
+                detail={"run": str(asked.run_id), "decision": decision},
+            )
+            left = ToolRequest.objects.filter(run=asked.run, status="pending").exists()
+        if not left:
+            runner.enqueue(asked.run_id)
+        return Response(QueryLogSerializer(asked.run.query_log).data)
 
 
 class GenerateRunbookFromQueryView(APIView):

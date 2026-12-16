@@ -82,6 +82,41 @@ class AgentRun(models.Model):
         indexes = [models.Index(fields=["org", "trigger", "-created_at"])]
 
 
+class ToolRequest(models.Model):
+    """The AI wants a read-only tool the person has not allowed yet (D19).
+
+    The chat shows it; only the person who asked may answer it.
+    """
+
+    STATUS_CHOICES = [
+        ("pending", "Waiting for the person"),
+        ("allowed", "Allowed"),
+        ("denied", "Not allowed"),
+        ("done", "Used"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    org = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="+")
+    run = models.ForeignKey(
+        AgentRun, on_delete=models.CASCADE, related_name="tool_requests"
+    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    tool = models.ForeignKey(
+        "gateway.McpTool", on_delete=models.CASCADE, related_name="+"
+    )
+    # The request is only for this exact tool version and these inputs.
+    fingerprint = models.CharField(max_length=64)
+    arguments = models.JSONField(default=dict)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="pending")
+    always = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["run", "status"])]
+
+
 class RunStep(models.Model):
     """Progress shown to the person while the AI works."""
 

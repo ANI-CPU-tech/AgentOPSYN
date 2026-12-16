@@ -27,6 +27,9 @@ BAD_REPLY = (
     "json_validate_failed",
     "failed to generate json",
     "does not match the expected schema",
+    # gpt-oss on Groq sometimes writes a reply Groq cannot parse.
+    "parsing failed",
+    "could not be parsed",
 )
 
 
@@ -177,6 +180,17 @@ def complete(
             if not any(words in text for words in BAD_REPLY) or attempt >= 3:
                 logger.error("AI model refused the request: %s", _error_code(exc))
                 raise LimitReached("The AI model could not process this request.") from None
+            # Sending the same request again gets the same bad reply, so say
+            # what was wrong. The reason names only our tools and inputs.
+            messages = [
+                *messages,
+                {
+                    "role": "user",
+                    "content": f"Your last reply was refused: {_refusal(exc)} "
+                    "Reply again. Call only tools from the list, with inputs that "
+                    "match their schema, or call finish.",
+                },
+            ]
         except (
             litellm.Timeout,
             litellm.APIConnectionError,
@@ -189,6 +203,15 @@ def complete(
                 raise LimitReached("Could not reach the AI service. Try again.") from None
             time.sleep(min(2.0**attempt, max(seconds_left() - 1, 0)))
     raise LimitReached("The AI model could not process this request.")
+
+
+def _refusal(exc):
+    """The AI service's reason for refusing a reply, short, without the prompt."""
+    text = str(exc)
+    found = re.search(r"(tool call validation failed:.*|did not call a tool.*|"
+                      r"failed to call a function.*|json_validate_failed.*)", text,
+                      re.IGNORECASE | re.DOTALL)
+    return (found[1] if found else "the reply did not match the request.")[:300]
 
 
 def _error_code(exc):

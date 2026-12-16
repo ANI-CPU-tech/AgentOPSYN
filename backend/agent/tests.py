@@ -7,16 +7,16 @@ from unittest import mock
 
 import httpx
 import litellm
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import Organization, User
 from agent import alerts, graph, llm, runner, tools
-from agent.models import AgentRun, LlmUsage, QueryLog, RunStep
+from agent.models import AgentRun, LlmUsage, QueryLog, RunStep, ToolRequest
 from approvals.models import AgentAction
 from gateway import service
 from gateway.client import ToolResult
-from gateway.models import AuditEntry, McpServer, McpTool
+from gateway.models import AuditEntry, McpServer, McpTool, ToolGrant
 from gateway.tests.base import GatewayTestCase
 from integrations.models import Event
 
@@ -473,7 +473,9 @@ class ApprovalTests(AgentTestCase):
         self.assertFalse(AgentAction.objects.exists())
 
     def test_no_tool_for_the_change_is_explained(self):
-        self.ready_tool()
+        tool = self.ready_tool()
+        danger = McpTool.objects.get(server=tool.server, name="delete_all")
+        self.assertEqual(self.review(danger, False, 3).status_code, 200)  # Turned off.
         run = self.ask("Delete", replies=[CHANGE, said("DONE"), said("I cannot.")])
         self.assertIn("No tool that could make this change", run.notice)
 
@@ -734,6 +736,46 @@ class SmallTextTests(TestCase):
         self.assertEqual(chosen[0].name, "t7")
         self.assertLessEqual(len(chosen), tools.MAX_TOOLS)
 
+    def test_the_needed_tool_is_kept_when_few_large_tools_do_not_fit(self):
+        server = McpServer(name="GitHub")
+        big = {"properties": {f"p{i}": {"type": "string", "description": "d" * 100}
+                              for i in range(12)}}
+        few = [
+            tools.UsableTool(
+                f"t{i}", McpTool(server=server, name=name, fingerprint=f"f{i}",
+                                 description=f"{name.replace('_', ' ')} on GitHub",
+                                 input_schema=big), None
+            )
+            for i, name in enumerate([
+                "get_file_contents", "get_me", "list_commits", "list_issues",
+                "list_pull_requests", "search_code", "search_repositories",
+            ])
+        ]
+        self.assertGreater(
+            sum(len(json.dumps(t.as_function())) for t in few), tools.MAX_TOOL_CHARS
+        )
+        with mock.patch.object(tools, "encode_query", side_effect=tools.ModelNotReady):
+            chosen = tools.choose(few, "list repositories. List my GitHub repositories.")
+        self.assertIn("search_repositories", [t.tool.name for t in chosen])
+
+    def test_tools_are_chosen_by_words_while_the_model_loads(self):
+        server = McpServer(name="S")
+        many = [
+            tools.UsableTool(
+                f"t{i}", McpTool(server=server, name=f"tool_{i}", fingerprint=f"f{i}",
+                                 description="list things",
+                                 input_schema={"properties": {"a": {}}}), None
+            )
+            for i in range(20)
+        ]
+        many[13].tool.description = "list commits of a repository"
+        with mock.patch.object(
+            tools, "encode_query", side_effect=tools.ModelNotReady
+        ):
+            chosen = tools.choose(many, "list commits in my repository")
+        self.assertEqual(chosen[0].name, "t13")
+        self.assertLessEqual(len(chosen), tools.MAX_TOOLS)
+
 
 @override_settings(AI_API_KEY="k-secret", AI_MODEL="groq/openai/gpt-oss-20b")
 class LlmTests(TestCase):
@@ -831,6 +873,35 @@ class LlmTests(TestCase):
         ]
         self.assertEqual(self.ask().content, "hi")
 
+    def test_unparsable_reply_is_retried(self):
+        self.completion.side_effect = [
+            self.error(
+                litellm.BadRequestError,
+                "GroqException - Parsing failed. The model generated output that "
+                "could not be parsed.",
+                code=400,
+            ),
+            self.reply(),
+        ]
+        self.assertEqual(self.ask().content, "hi")
+
+    def test_refused_reply_is_retried_with_the_reason(self):
+        self.completion.side_effect = [
+            self.error(
+                litellm.BadRequestError,
+                "GroqException - Tool call validation failed: attempted to call tool "
+                "'GitHub_list_repositories' which was not in request.tools",
+                code=400,
+            ),
+            self.reply(),
+        ]
+        self.assertEqual(self.ask().content, "hi")
+        retry = self.completion.call_args_list[1].kwargs["messages"]
+        self.assertIn("GitHub_list_repositories", retry[-1]["content"])
+        self.assertIn("Call only tools from the list", retry[-1]["content"])
+        first = self.completion.call_args_list[0].kwargs["messages"]
+        self.assertNotIn("refused", json.dumps(first))  # The caller's list is untouched.
+
     def test_choosing_no_tool_means_finished(self):
         self.completion.side_effect = self.error(
             litellm.BadRequestError, "Tool choice is required, but model did not call a tool", code=400
@@ -866,3 +937,393 @@ class LlmTests(TestCase):
     def test_missing_key_is_explained(self):
         with self.assertRaises(llm.AgentStop):
             self.ask()
+
+
+class ChatToolPermissionTests(AgentTestCase):
+    """D19: the person allows a read-only tool in the chat, not on Connectors."""
+
+    def unreviewed_tool(self):
+        """A synced tool nobody has reviewed, and the admin signed in."""
+        server = self.add_server()
+        self.connect(self.admin, server)
+        reply = self.api(self.admin).post(f"/api/mcp/servers/{server.id}/sync-tools/")
+        self.assertEqual(reply.status_code, 200, reply.data)
+        tool = McpTool.objects.get(server=server, name="echo")
+        self.assertEqual((tool.status, tool.allowed), ("new", False))
+        return tool
+
+    def waiting_run(self):
+        self.unreviewed_tool()
+        run = self.ask(replies=[TRIAGE, said("", READ)])
+        self.assertEqual(run.status, "waiting_approval")
+        self.assertEqual(self.provider.calls, [])  # Nothing ran before the answer.
+        return run
+
+    def answer(self, run, decision, user=None):
+        request = run.tool_requests.get()
+        return self.api(user or self.admin).post(
+            f"/api/query/{run.query_log_id}/tools/{request.pk}/",
+            {"decision": decision},
+            format="json",
+        )
+
+    def test_chat_shows_the_request(self):
+        run = self.waiting_run()
+        data = self.api(self.admin).get(f"/api/query/{run.query_log_id}/").data
+        asked = data["run"]["tool_requests"][0]
+        self.assertEqual(
+            (asked["tool"], asked["status"], asked["arguments"]),
+            ("echo", "pending", {"text": "hello"}),
+        )
+
+    def test_allow_once_runs_that_call_only(self):
+        run = self.waiting_run()
+        self.queue.reset_mock()
+        self.assertEqual(self.answer(run, "once").status_code, 200)
+        self.queue.assert_called_once_with(run.pk)
+        self.run_with(run, said("DONE"), said("It said hello [S1]."))
+        self.assertEqual((run.status, run.grounded), ("done", True))
+        self.assertEqual(self.provider.calls, [("echo", "hello")])
+        self.assertEqual(run.tool_requests.get().status, "done")
+        self.assertFalse(ToolGrant.objects.exists())
+        self.assertEqual(
+            AuditEntry.objects.filter(event="started").get().detail["grant"], "once"
+        )
+        # The next question asks again.
+        self.ask(replies=[TRIAGE, said("", READ)])
+        self.assertEqual(ToolRequest.objects.filter(status="pending").count(), 1)
+
+    def test_always_allow_is_saved_for_that_person_only(self):
+        run = self.waiting_run()
+        self.assertEqual(self.answer(run, "always").status_code, 200)
+        self.run_with(run, said("DONE"), said("ok [S1]."))
+        grant = ToolGrant.objects.get()
+        self.assertEqual(grant.user, self.admin)
+        # The next question runs it without asking.
+        later = self.ask(replies=[TRIAGE, said("", READ), said("DONE"), said("ok [S1].")])
+        self.assertEqual(later.status, "done")
+        self.assertFalse(later.tool_requests.exists())
+        self.assertEqual(len(self.provider.calls), 2)
+        # Someone else is still asked.
+        self.connect(self.engineer, grant.tool.server)
+        other = self.ask(user=self.engineer, replies=[TRIAGE, said("", READ)])
+        self.assertEqual(other.status, "waiting_approval")
+
+    def test_saved_grant_does_not_cover_a_changed_tool(self):
+        tool = self.unreviewed_tool()
+        ToolGrant.objects.create(
+            org=self.org, user=self.admin, tool=tool, fingerprint="0" * 64
+        )
+        run = self.ask(replies=[TRIAGE, said("", READ)])
+        self.assertEqual(run.status, "waiting_approval")
+
+    def test_dont_allow_goes_on_without_it(self):
+        run = self.waiting_run()
+        self.assertEqual(self.answer(run, "deny").status_code, 200)
+        self.run_with(run, said("DONE"), said("I could not check."))
+        self.assertEqual(run.status, "done")
+        self.assertEqual(self.provider.calls, [])
+        self.assertEqual(run.tool_requests.get().status, "denied")
+
+    def test_only_the_asker_can_answer(self):
+        run = self.waiting_run()
+        self.assertEqual(self.answer(run, "always", self.engineer).status_code, 404)
+        self.assertEqual(run.tool_requests.get().status, "pending")
+
+    def test_answer_only_once(self):
+        run = self.waiting_run()
+        self.assertEqual(self.answer(run, "deny").status_code, 200)
+        self.assertEqual(self.answer(run, "once").status_code, 409)
+
+    def test_bad_decision_refused(self):
+        run = self.waiting_run()
+        self.assertEqual(self.answer(run, "forever").status_code, 400)
+
+    def test_tool_changed_after_asking_is_refused(self):
+        run = self.waiting_run()
+        McpTool.objects.filter(name="echo").update(fingerprint="f" * 64)
+        self.assertEqual(self.answer(run, "once").status_code, 409)
+
+    def test_admin_turned_off_tool_is_never_asked(self):
+        tool = self.unreviewed_tool()
+        self.assertEqual(self.review(tool, False, 0).status_code, 200)
+        run = self.ask(replies=[TRIAGE, said("", READ), said("No tools.")])
+        self.assertNotIn("Fake_echo", self.offered())
+        self.assertFalse(run.tool_requests.exists())
+
+    def test_change_tool_is_never_offered_for_reading(self):
+        self.unreviewed_tool()
+        self.ask(replies=[TRIAGE, said("", DELETE), said("done")])
+        self.assertNotIn("Fake_delete_all", self.offered()[:2])
+        self.assertFalse(ToolRequest.objects.exists())
+
+    def test_stop_while_waiting(self):
+        run = self.waiting_run()
+        reply = self.api(self.admin).post(f"/api/query/{run.query_log_id}/cancel/")
+        self.assertEqual(reply.status_code, 204)
+        self.run_with(run)
+        self.assertEqual(run.status, "cancelled")
+        self.assertEqual(run.tool_requests.get().status, "denied")
+
+    def test_gateway_refuses_someone_elses_answer(self):
+        run = self.waiting_run()
+        request = run.tool_requests.get()
+        ToolRequest.objects.filter(pk=request.pk).update(status="allowed")
+        request.refresh_from_db()
+        with self.assertRaises(service.NotAllowed):
+            service.call_tool(
+                self.engineer, request.tool, {"text": "hello"},
+                read_only=True, run=run, tool_request=request,
+            )
+        with self.assertRaises(service.NotAllowed):  # Other inputs.
+            service.call_tool(
+                self.admin, request.tool, {"text": "other"},
+                read_only=True, run=run, tool_request=request,
+            )
+        self.assertEqual(self.provider.calls, [])
+
+
+class NullInputTests(SimpleTestCase):
+    """Some models send null for optional inputs; the AI service must not refuse it."""
+
+    def test_optional_inputs_accept_null_for_the_model(self):
+        schema = {
+            "type": "object",
+            "required": ["org"],
+            "properties": {"org": {"type": "string"}, "user": {"type": "string"}},
+        }
+        small = tools.compact_schema(schema)
+        self.assertEqual(small["properties"]["org"]["type"], "string")
+        self.assertEqual(small["properties"]["user"]["type"], ["string", "null"])
+        self.assertEqual(schema["properties"]["user"]["type"], "string")  # Untouched.
+
+    def test_null_inputs_are_left_out_of_the_call(self):
+        call = SimpleNamespace(
+            function=SimpleNamespace(arguments='{"user": null, "org": "acme"}')
+        )
+        self.assertEqual(graph._arguments(call), {"org": "acme"})
+
+
+class IdentifyTests(AgentTestCase):
+    """The person's own account is read first, so the AI does not guess names."""
+
+    def item(self, name, schema=None, ask=False):
+        tool = McpTool(server=McpServer(name="GitHub"), name=name,
+                       fingerprint=name, input_schema=schema or {"properties": {}})
+        return tools.UsableTool(f"GitHub_{name}", tool, self.admin, ask)
+
+    def identify(self, items, trigger="question"):
+        run = self.ask()
+        run.trigger = trigger
+        run.save(update_fields=["trigger"])
+        state = {"run_id": str(run.pk), "findings": [], "seen_calls": [], "tool_calls": 0}
+        read = mock.patch.object(graph, "_read", return_value={"id": "S1", "failed": False})
+        with mock.patch.object(graph, "usable_tools", return_value=items), read as fake:
+            return graph.identify(state), [c.args[1].tool.name for c in fake.call_args_list]
+
+    def test_reads_allowed_identity_tool(self):
+        result, called = self.identify([self.item("get_me"), self.item("list_issues")])
+        self.assertEqual(called, ["get_me"])
+        self.assertEqual(result["tool_calls"], 1)
+        self.assertEqual(result["seen_calls"], ["GitHub_get_me {}"])
+
+    def test_never_asks_or_guesses_inputs(self):
+        items = [
+            self.item("get_me", ask=True),  # Not allowed yet: no card for this.
+            self.item("whoami", {"properties": {"x": {"type": "string"}}}),
+            self.item("get_name"),  # Not an identity word.
+        ]
+        self.assertEqual(self.identify(items)[1], [])
+
+    def test_alerts_skip_it(self):
+        self.assertEqual(self.identify([self.item("get_me")], trigger="alert")[1], [])
+
+
+class TitleLookupTests(SimpleTestCase):
+    """A page title where an ID is needed: code searches, then reads the match."""
+
+    FETCH = {"required": ["id"], "properties": {"id": {"type": "string"}}}
+    SEARCH = {"required": ["query"], "properties": {"query": {"type": "string"}}}
+
+    def item(self, name, schema, server=1, ask=False):
+        tool = McpTool(pk=len(name) * 100 + server, server_id=server, name=name,
+                       input_schema=schema)
+        return tools.UsableTool(name, tool, None, ask)
+
+    def setUp(self):
+        self.fetch = self.item("notion-fetch", self.FETCH)
+        self.search = self.item("notion-search", self.SEARCH)
+        self.usable = [
+            self.fetch,
+            self.item("notion-memory-search", self.SEARCH),
+            self.search,
+            self.item("search_code", self.SEARCH, server=2),  # Another connector.
+        ]
+
+    def test_title_is_looked_up_with_the_shortest_search_tool(self):
+        found = graph._title_lookup(self.fetch, {"id": "React notes"}, self.usable)
+        self.assertEqual(found, (self.search, "id", "React notes"))
+        self.assertEqual(
+            graph._title_lookup(self.fetch, {"id": "Roadmap"}, self.usable)[2], "Roadmap"
+        )
+
+    def test_ids_and_urls_are_left_alone(self):
+        for value in ["431a7f46-5b80-80c2-8f0c-ccc98f38c4fd", "https://x.so/p/1",
+                      "collection://abc", "app.notion.com/p/431a"]:
+            self.assertIsNone(graph._title_lookup(self.fetch, {"id": value}, self.usable))
+
+    def test_no_search_tool_on_that_connector(self):
+        self.assertIsNone(
+            graph._title_lookup(self.fetch, {"id": "React notes"}, self.usable[3:])
+        )
+
+    def test_id_tools_come_with_their_search_tool(self):
+        offered = graph._with_searches([self.fetch], self.usable)
+        self.assertEqual([t.name for t in offered], ["notion-fetch", "notion-search"])
+        self.assertEqual(len(graph._with_searches([self.fetch, self.search], self.usable)), 2)
+
+    def test_best_match(self):
+        text = json.dumps({"results": [
+            {"id": "w1", "title": "Welcome", "url": "https://n/w1"},
+            {"id": "r1", "title": "React Notes", "url": "https://n/r1"},
+        ]})
+        finding = {"text": text}
+        self.assertEqual(graph._best_match(finding, "id", "react notes"), "r1")
+        self.assertEqual(graph._best_match(finding, "url", "React"), "https://n/r1")
+        self.assertIsNone(graph._best_match(finding, "id", "Vue"))
+        self.assertIsNone(graph._best_match({"text": "not json"}, "id", "React"))
+
+
+class TitleLookupRunTests(AgentTestCase):
+    def test_investigate_searches_then_reads_the_id(self):
+        cases = TitleLookupTests()
+        cases.setUp()
+        run = self.ask()
+        state = {"run_id": str(run.pk), "findings": [], "seen_calls": [],
+                 "tool_calls": 0, "rounds": 0, "look_for": ""}
+        call = SimpleNamespace(function=SimpleNamespace(
+            name="notion-fetch", arguments='{"id": "React notes"}'))
+        reply = SimpleNamespace(tool_calls=[call])
+        hits = json.dumps({"results": [{"id": "r1", "title": "React Notes"}]})
+
+        def read(run, item, arguments, number, request=None):
+            text = hits if item is cases.search else "page text"
+            return {"id": f"S{number}", "failed": False, "text": text}
+
+        with mock.patch.object(graph, "usable_tools", return_value=cases.usable), \
+                mock.patch.object(graph, "_ask", return_value=reply), \
+                mock.patch.object(graph, "_read", side_effect=read) as fake:
+            result = graph.investigate(state)
+        self.assertEqual(
+            [(c.args[1].name, c.args[2]) for c in fake.call_args_list],
+            [("notion-search", {"query": "React notes"}), ("notion-fetch", {"id": "r1"})],
+        )
+        self.assertEqual(result["tool_calls"], 2)
+
+
+class NameLookupTests(AgentTestCase):
+    """The repository or page the question names is looked up before the AI runs."""
+
+    def test_repository_and_page_names_become_exact(self):
+        page = TitleLookupTests()
+        page.setUp()
+        repos = RepoNameTests()
+        search_repos = repos.item("search_repositories", ["query"])
+        search_repos.tool.server_id = 3
+        run = self.ask()
+        state = {"run_id": str(run.pk), "names": {"repository": "latch verify",
+                                                   "page": "React notes"}}
+        findings = [dict(RepoNameTests.ME)]
+
+        def read(run, item, arguments, number, request=None):
+            text = RepoNameTests.HITS if item is search_repos else json.dumps(
+                {"results": [{"id": "r1", "title": "React Notes"}]})
+            return {"id": f"S{number}", "failed": False, "text": text}
+
+        usable = page.usable + [search_repos, repos.item("x", [], ask=True)]
+        with mock.patch.object(graph, "usable_tools", return_value=usable), \
+                mock.patch.object(graph, "_read", side_effect=read) as fake:
+            known, used = graph._look_up_names(run, state, findings, [])
+        self.assertEqual(used, 2)
+        self.assertEqual(fake.call_args_list[1].args[1].name, "notion-search")
+        self.assertIn("owner ANI-CPU-tech, repo LatchVerify (S2)", known[0])
+        self.assertIn('"React notes" has the ID r1 (S3)', known[1])
+
+    def test_nothing_named_means_no_calls(self):
+        run = self.ask()
+        with mock.patch.object(graph, "_read") as fake:
+            self.assertEqual(graph._look_up_names(run, {"names": {}}, [], []), ([], 0))
+        fake.assert_not_called()
+
+
+class RepoNameTests(SimpleTestCase):
+    """A repository named without its owner, or misspelled, is looked up first."""
+
+    HITS = json.dumps({"items": [
+        {"full_name": "someone/LatchVerify"},
+        {"full_name": "ANI-CPU-tech/LatchVerify"},
+        {"full_name": "x/latch"},
+    ]})
+    ME = {"id": "S1", "label": "GitHub: get_me", "failed": False,
+          "text": '{"login":"ANI-CPU-tech"}'}
+
+    def item(self, name, properties, ask=False):
+        tool = McpTool(pk=len(name), server_id=1, name=name,
+                       input_schema={"properties": dict.fromkeys(properties, {})})
+        return tools.UsableTool(name, tool, None, ask)
+
+    def fix(self, item, arguments, search_ask=False):
+        search = self.item("search_repositories", ["query"], ask=search_ask)
+        findings = [dict(self.ME)]
+        read = mock.patch.object(graph, "_read", return_value={
+            "id": "S2", "failed": False, "text": self.HITS,
+            "label": "GitHub: search_repositories",
+            "arguments": {"query": "latch-verify in:name", "perPage": 10}})
+        with read as fake:
+            result = graph._fix_repos(None, item, arguments, [item, search], findings, [])
+        return result, fake.call_count
+
+    def test_bare_repo_qualifier_gets_the_persons_own_repo(self):
+        commits = self.item("search_commits", ["query"])
+        (arguments, used), reads = self.fix(commits, {"query": "fix repo:latch-verify"})
+        self.assertEqual(arguments, {"query": "fix repo:ANI-CPU-tech/LatchVerify"})
+        self.assertEqual((used, reads), (1, 1))
+
+    def test_repo_field_gets_the_real_owner_and_name(self):
+        commits = self.item("list_commits", ["owner", "repo"])
+        (arguments, _), _ = self.fix(commits, {"owner": "latch", "repo": "latch-verify"})
+        self.assertEqual(arguments, {"owner": "ANI-CPU-tech", "repo": "LatchVerify"})
+        (arguments, _), _ = self.fix(commits, {"owner": "someone", "repo": "latchverify"})
+        self.assertEqual(arguments["owner"], "someone")  # The named owner wins.
+
+    def test_full_names_and_unasked_search_are_left_alone(self):
+        commits = self.item("search_commits", ["query"])
+        (arguments, used), reads = self.fix(commits, {"query": "repo:a/b"})
+        self.assertEqual((arguments, used, reads), ({"query": "repo:a/b"}, 0, 0))
+        (_, used), reads = self.fix(commits, {"query": "repo:b"}, search_ask=True)
+        self.assertEqual((used, reads), (0, 0))
+
+    def test_no_match_keeps_the_name(self):
+        self.assertIsNone(graph._repo_match(self.HITS, "other", None, []))
+
+
+class FailedCallRecoveryTests(SimpleTestCase):
+    """A call that failed (e.g. a title where an ID was needed) leads to a search."""
+
+    def state(self, *failed):
+        findings = [{"id": "K1", "kind": "knowledge", "failed": False}]
+        findings += [
+            {"id": f"S{i}", "kind": "tool", "label": "Notion: notion-fetch", "failed": f}
+            for i, f in enumerate(failed, 1)
+        ]
+        return {"findings": findings, "look_for": "read page"}
+
+    def test_last_failed_call_is_found(self):
+        self.assertEqual(graph._last_failure(self.state(False, True))["id"], "S2")
+        self.assertIsNone(graph._last_failure(self.state(True, False)))
+        self.assertIsNone(graph._last_failure(self.state()))
+
+    def test_search_tools_rank_higher_after_a_failure(self):
+        run = SimpleNamespace(input_text="What does my page React notes contain?")
+        self.assertIn("search", graph._wanted(run, self.state(True)))
+        self.assertNotIn("search", graph._wanted(run, self.state(False)))

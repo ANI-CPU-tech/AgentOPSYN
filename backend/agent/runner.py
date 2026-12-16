@@ -109,7 +109,10 @@ def execute(run_id):
         paused = any(task.interrupts for task in saved.tasks)
         if run.cancel_requested:
             return _finish(saver, run, "cancelled")
-        if paused and run.actions.filter(status="pending").exists():
+        if paused and (
+            run.actions.filter(status="pending").exists()
+            or run.tool_requests.filter(status="pending").exists()
+        ):
             AgentRun.objects.filter(pk=run.pk).update(status="waiting_approval")
             return
         if not paused and run.attempts >= MAX_ATTEMPTS:
@@ -117,8 +120,9 @@ def execute(run_id):
         AgentRun.objects.filter(pk=run.pk).update(
             status="running",
             attempts=run.attempts + (0 if paused else 1),
-            # The time limit is per attempt.
-            started_at=run.started_at if paused else timezone.now(),
+            # The time limit is per attempt, and the clock restarts after a
+            # person answers: time spent waiting for them does not count.
+            started_at=timezone.now(),
             updated_at=timezone.now(),
         )
         if paused:
@@ -145,6 +149,12 @@ def execute(run_id):
             if status == "waiting_approval":
                 AgentRun.objects.filter(pk=run.pk).update(status=status)
                 _save_log(run)
+                # The person may have answered while this worker still held the run.
+                if not (
+                    run.actions.filter(status="pending").exists()
+                    or run.tool_requests.filter(status="pending").exists()
+                ):
+                    enqueue(run.pk)
                 return
             return _finish(saver, run, status)
         _finish(saver, run, "done")
@@ -170,6 +180,9 @@ def _finish(saver, run, status, error=""):
             run.actions.filter(status="pending").update(
                 status="rejected", rejection_reason="The run ended."
             )
+        run.tool_requests.filter(status="pending").update(
+            status="denied", decided_at=timezone.now()
+        )
         _save_log(run)
     # Saved progress holds tool results; it is not needed any more.
     saver.delete_thread(str(run.pk))
@@ -182,11 +195,20 @@ def cancel(run) -> bool:
         status="cancelled", cancel_requested=True, finished_at=now, updated_at=now
     ):
         return True
-    return bool(
-        AgentRun.objects.filter(pk=run.pk, status__in=AgentRun.ACTIVE).update(
-            cancel_requested=True
-        )
+    if AgentRun.objects.filter(pk=run.pk, status__in=AgentRun.ACTIVE).update(
+        cancel_requested=True
+    ):
+        return True
+    # A run waiting for tool permission in the chat can be stopped too.
+    waiting = AgentRun.objects.filter(
+        pk=run.pk, status="waiting_approval", tool_requests__status="pending"
     )
+    if AgentRun.objects.filter(pk__in=waiting.values("pk")).update(
+        cancel_requested=True
+    ):
+        enqueue(run.pk)
+        return True
+    return False
 
 
 def restart_stuck():
@@ -199,6 +221,9 @@ def restart_stuck():
         enqueue(pk)
     # A person can reject while the worker still holds the run.
     waiting = AgentRun.objects.filter(status="waiting_approval")
-    for pk in waiting.exclude(actions__status="pending").values_list("pk", flat=True)[:100]:
+    waiting = waiting.exclude(actions__status="pending").exclude(
+        tool_requests__status="pending"
+    )
+    for pk in waiting.values_list("pk", flat=True)[:100]:
         enqueue(pk)
     RunStep.objects.filter(created_at__lt=timezone.now() - timedelta(days=30)).delete()
