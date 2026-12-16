@@ -1,26 +1,255 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/*
+ * Design tokens. Every color in the website resolves to one of these variables, so a theme is one
+ * block here. Values are HSL triplets so Tailwind can apply opacity (bg-primary/10).
+ * scripts/check-contrast.mjs reads this file and checks that every text pair meets WCAG AA.
+ *
+ * surface-alpha: opacity of cards over the backdrop scene (bg-card-glass). No backdrop blur: the
+ *                scene moves, and a blur over it is redrawn every frame.
+ * primary:       buttons, links, the active nav item; AA as text on background and card.
+ * accent:        decoration only (icons, artwork, highlights), never body text.
+ * art-*:         the pixel-art coastline (components/Scene.tsx reads them into its canvas).
+ *
+ * The first block is also :root, so the page has the light theme before the theme script runs.
+ */
+@layer base {
+  :root,
+  [data-theme="light"] {
+    color-scheme: light;
+    --background: 200 30% 96%;
+    --foreground: 210 35% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 210 35% 11%;
+    --surface-alpha: 0.9;
+    --muted: 203 28% 92%;
+    --muted-foreground: 210 15% 35%;
+    --border: 205 22% 85%;
+    --input: 205 14% 56%;
+    --primary: 185 85% 24%;
+    --primary-foreground: 0 0% 100%;
+    --accent: 176 75% 34%;
+    --accent-foreground: 210 35% 11%;
+    --destructive: 356 72% 42%;
+    --destructive-foreground: 0 0% 100%;
+    --warning: 30 95% 28%;
+    --warning-foreground: 0 0% 100%;
+    --success: 152 62% 25%;
+    --success-foreground: 0 0% 100%;
+    --info: 212 70% 40%;
+    --info-foreground: 0 0% 100%;
+    --ring: 185 85% 30%;
+    --sidebar: 200 35% 98%;
+    --sidebar-foreground: 210 35% 11%;
+    --terminal: 210 35% 11%;
+    --terminal-foreground: 190 30% 90%;
+    --terminal-muted: 205 14% 65%;
+    --terminal-accent: 174 70% 58%;
+    --shadow: 0 1px 2px hsl(210 40% 20% / 0.06), 0 4px 12px hsl(210 40% 20% / 0.06);
+    --art-sky: 196 70% 90%;
+    --art-horizon: 38 90% 90%;
+    --art-sun: 42 100% 66%;
+    --art-glow: 44 100% 82%;
+    --art-cloud: 0 0% 100%;
+    --art-cloud-shade: 200 45% 88%;
+    --art-far: 195 28% 72%;
+    --art-far-shade: 197 26% 64%;
+    --art-sea: 190 55% 46%;
+    --art-sea-deep: 195 60% 36%;
+    --art-sea-light: 185 60% 74%;
+    --art-foam: 0 0% 100%;
+    --art-cliff: 205 20% 42%;
+    --art-cliff-shade: 208 22% 31%;
+    --art-grass: 150 35% 38%;
+    --art-grass-dark: 155 38% 27%;
+    --art-tower: 0 0% 98%;
+    --art-tower-shade: 205 15% 80%;
+    --art-stripe: 356 65% 48%;
+    --art-roof: 205 30% 20%;
+    --art-lamp: 45 100% 70%;
+    --art-beam: 48 100% 80%;
+    --art-boat: 25 40% 32%;
+    --art-sail: 0 0% 98%;
+    --art-bird: 210 30% 25%;
+  }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --background: 212 35% 8%;
+    --foreground: 195 30% 92%;
+    --card: 212 30% 12%;
+    --card-foreground: 195 30% 92%;
+    --surface-alpha: 0.9;
+    --muted: 212 25% 17%;
+    --muted-foreground: 205 16% 68%;
+    --border: 212 22% 22%;
+    --input: 210 16% 42%;
+    --primary: 178 70% 48%;
+    --primary-foreground: 212 45% 8%;
+    --accent: 176 72% 52%;
+    --accent-foreground: 212 45% 8%;
+    --destructive: 356 85% 70%;
+    --destructive-foreground: 212 45% 8%;
+    --warning: 38 92% 62%;
+    --warning-foreground: 212 45% 8%;
+    --success: 150 55% 55%;
+    --success-foreground: 212 45% 8%;
+    --info: 208 85% 72%;
+    --info-foreground: 212 45% 8%;
+    --ring: 178 70% 52%;
+    --sidebar: 212 33% 10%;
+    --sidebar-foreground: 195 30% 92%;
+    --terminal: 214 40% 6%;
+    --terminal-foreground: 190 30% 88%;
+    --terminal-muted: 205 14% 62%;
+    --terminal-accent: 174 70% 58%;
+    --shadow: 0 1px 2px hsl(0 0% 0% / 0.4), 0 4px 12px hsl(0 0% 0% / 0.25);
+    --art-sky: 215 45% 9%;
+    --art-horizon: 205 45% 18%;
+    --art-sun: 48 70% 88%;
+    --art-glow: 48 60% 70%;
+    --art-cloud: 210 30% 22%;
+    --art-cloud-shade: 212 30% 17%;
+    --art-far: 210 30% 16%;
+    --art-far-shade: 212 30% 13%;
+    --art-sea: 205 45% 17%;
+    --art-sea-deep: 208 50% 12%;
+    --art-sea-light: 195 40% 32%;
+    --art-foam: 195 30% 55%;
+    --art-cliff: 212 25% 13%;
+    --art-cliff-shade: 214 28% 9%;
+    --art-grass: 165 25% 15%;
+    --art-grass-dark: 168 28% 10%;
+    --art-tower: 210 15% 72%;
+    --art-tower-shade: 212 15% 52%;
+    --art-stripe: 356 45% 40%;
+    --art-roof: 212 25% 10%;
+    --art-lamp: 48 100% 72%;
+    --art-beam: 48 100% 78%;
+    --art-boat: 25 25% 20%;
+    --art-sail: 210 15% 60%;
+    --art-bird: 210 30% 25%;
+  }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  *,
+  ::before,
+  ::after {
+    border-color: hsl(var(--border));
+  }
+
+  body {
+    background-color: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@theme inline {
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-card-glass: hsl(var(--card) / var(--surface-alpha));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-warning: hsl(var(--warning));
+  --color-warning-foreground: hsl(var(--warning-foreground));
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
+  --color-info: hsl(var(--info));
+  --color-info-foreground: hsl(var(--info-foreground));
+  --color-sidebar: hsl(var(--sidebar));
+  --color-sidebar-foreground: hsl(var(--sidebar-foreground));
+  --color-terminal: hsl(var(--terminal));
+  --color-terminal-foreground: hsl(var(--terminal-foreground));
+  --color-terminal-muted: hsl(var(--terminal-muted));
+  --color-terminal-accent: hsl(var(--terminal-accent));
+  --color-art-sky: hsl(var(--art-sky));
+  --color-art-horizon: hsl(var(--art-horizon));
+  --shadow-card: var(--shadow);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/*
+ * UI motion. Fill mode is backwards so nothing keeps a transform once it has arrived (a transform
+ * would make it a containing block for fixed children).
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .page-stagger > * {
+    animation: ui-rise 0.4s cubic-bezier(0.2, 0.7, 0.3, 1) backwards;
+  }
+  .page-stagger > :nth-child(2) {
+    animation-delay: 50ms;
+  }
+  .page-stagger > :nth-child(3) {
+    animation-delay: 100ms;
+  }
+  .page-stagger > :nth-child(4) {
+    animation-delay: 150ms;
+  }
+  .page-stagger > :nth-child(n + 5) {
+    animation-delay: 200ms;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 350ms;
+  }
+}
+
+@keyframes ui-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes ui-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ui-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-2px);
+  }
+}
+@keyframes nav-pop {
+  0% {
+    transform: scale(0.6) rotate(-12deg);
+  }
+  60% {
+    transform: scale(1.15) rotate(4deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
 }
