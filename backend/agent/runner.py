@@ -2,6 +2,7 @@
 
 import logging
 import os
+import uuid
 from contextlib import contextmanager
 from datetime import timedelta
 
@@ -12,6 +13,7 @@ from django.conf import settings  # noqa: E402
 from django.db import connection, transaction  # noqa: E402
 from django.utils import timezone  # noqa: E402
 
+from . import heartbeat  # noqa: E402
 from .llm import AgentStop, check_org_limits  # noqa: E402
 from .models import AgentRun, QueryLog, RunStep  # noqa: E402
 
@@ -24,16 +26,30 @@ class TooBusy(Exception):
     pass
 
 
-def start_question(user, text, source):
+def _live_runs(user):
+    """Runs that still hold a place. Questions queued while no AI worker runs
+    are dead until it starts again, so they do not lock the person out."""
+    active = AgentRun.objects.filter(user=user, status__in=AgentRun.ACTIVE)
+    if not heartbeat.alive("agent"):
+        quiet = timezone.now() - timedelta(seconds=heartbeat.TELL_AFTER_SECONDS)
+        active = active.exclude(status="queued", created_at__lt=quiet)
+    return active
+
+
+def start_question(user, text, source, conversation=None):
     check_org_limits(user.org_id)
     with transaction.atomic():
         # One request at a time per person, so the limit below cannot be raced.
         type(user).objects.select_for_update().get(pk=user.pk)
-        active = AgentRun.objects.filter(user=user, status__in=AgentRun.ACTIVE).count()
+        active = _live_runs(user).count()
         if active >= settings.AI_USER_MAX_ACTIVE_RUNS:
             raise TooBusy("Wait for your earlier questions to finish.")
         log = QueryLog.objects.create(
-            user=user, org=user.org, query_text=text, source=source
+            user=user,
+            org=user.org,
+            query_text=text,
+            source=source,
+            conversation_id=conversation or uuid.uuid4(),
         )
         run = AgentRun.objects.create(
             org=user.org,
@@ -211,8 +227,34 @@ def cancel(run) -> bool:
     return False
 
 
+QUEUE_TIMEOUT_ERROR = (
+    "The AI worker did not start this question within {minutes} minutes. "
+    "Ask again when it is running."
+)
+
+
+def expire_queued():
+    """End questions no worker started in time, with a clear reason."""
+    seconds = settings.AI_QUEUE_MAX_SECONDS
+    cutoff = timezone.now() - timedelta(seconds=seconds)
+    now = timezone.now()
+    old = AgentRun.objects.filter(status="queued", attempts=0, created_at__lt=cutoff)
+    for run in old[:500]:
+        ended = AgentRun.objects.filter(pk=run.pk, status="queued", attempts=0).update(
+            status="failed",
+            error=QUEUE_TIMEOUT_ERROR.format(minutes=max(1, seconds // 60)),
+            finished_at=now,
+            updated_at=now,
+        )
+        if ended:
+            run.tool_requests.filter(status="pending").update(
+                status="denied", decided_at=now
+            )
+
+
 def restart_stuck():
     """Re-queue runs whose worker died or whose queue message was lost."""
+    expire_queued()
     old = timezone.now() - timedelta(minutes=3)
     stuck = AgentRun.objects.filter(status__in=AgentRun.ACTIVE, updated_at__lt=old)
     for pk in stuck.values_list("pk", flat=True)[:100]:

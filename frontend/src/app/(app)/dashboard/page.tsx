@@ -70,6 +70,7 @@ export default function OverviewPage() {
   const [servers, setServers] = useState<Loaded<Server[]>>(null);
   const [runbooks, setRunbooks] = useState<Loaded<Runbook[]>>(null);
   const [alerts, setAlerts] = useState<Loaded<RunSummary[]>>(null);
+  const [usage, setUsage] = useState<Loaded<{ tokens: number; limit_tokens: number; my_tokens: number }>>(null);
   const [draft, setDraft] = useState('');
 
   useEffect(() => {
@@ -82,6 +83,7 @@ export default function OverviewPage() {
     void load('/query/history/', setQuestions);
     void load('/mcp/servers/', setServers);
     void load('/runbooks/', setRunbooks);
+    void load('/usage/', setUsage);
     if (decides) void load('/alerts/', setAlerts);
   }, [decides]);
 
@@ -160,6 +162,13 @@ export default function OverviewPage() {
         {decides && <Metric label="Alerts being investigated" value={alertList ? activeAlerts.length : null} href="/alerts" icon={<BellIcon />} tone={activeAlerts.length ? 'info' : 'neutral'} />}
         <Metric label="Connectors ready for you" value={serverList ? ready.length : null} detail={serverList ? `of ${serverList.length} added` : undefined} href="/connectors" icon={<PlugIcon />} />
         <Metric label="Published runbooks" value={books ? books.length - drafts : null} detail={books && drafts ? `${drafts} draft${drafts === 1 ? '' : 's'} to review` : undefined} href="/runbooks" icon={<BookIcon />} />
+        <Metric
+          label="AI use, last 24 hours"
+          value={data(usage) ? data(usage)!.tokens : null}
+          detail={data(usage) ? `of ${data(usage)!.limit_tokens.toLocaleString()} tokens for the company; ${data(usage)!.my_tokens.toLocaleString()} yours` : undefined}
+          href="/ask"
+          icon={<ChatIcon />}
+        />
         {!decides && <Metric label="Questions asked" value={history ? history.length : null} href="/ask" icon={<ChatIcon />} />}
       </div>
 
@@ -191,7 +200,7 @@ export default function OverviewPage() {
                 const status = q.run ? RUN_STATUS[q.run.status] : RUN_STATUS.done;
                 return (
                   <li key={q.id}>
-                    <Link href="/ask" className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/50">
+                    <Link href={`/ask?id=${q.id}`} className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/50">
                       <span className="mt-1.5">
                         <StatusDot tone={status.tone} live={q.run?.status === 'running'} />
                       </span>

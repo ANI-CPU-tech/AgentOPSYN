@@ -168,3 +168,45 @@ def chunk_and_embed(
         _mark(source_type, source_obj, "done")
 
     logger.info("Saved %s chunks for %s %s", len(rows), source_type, reference)
+
+
+REQUEUE_AFTER_MINUTES = 10
+
+
+@shared_task(ignore_result=True)
+def requeue_unembedded():
+    """Queue again documents and runbooks that never got their search rows.
+
+    A lost queue message (for example after Redis was recreated) left them
+    "pending" for ever, so they were never searchable (1.11). Re-embedding is
+    safe: chunk_and_embed replaces a source's rows in one transaction.
+    """
+    from datetime import timedelta
+
+    from django.core.cache import cache
+    from django.utils import timezone
+
+    from integrations.models import Event
+    from runbooks.models import Runbook
+
+    old = timezone.now() - timedelta(minutes=REQUEUE_AFTER_MINUTES)
+    events = Event.objects.filter(
+        embedding_status__in=("pending", "processing"), ingested_at__lt=old
+    ).values_list("id", flat=True)[:100]
+    runbooks = (
+        Runbook.objects.filter(is_archived=False, updated_at__lt=old)
+        .exclude(embeddings__isnull=False)
+        .values_list("id", flat=True)[:100]
+    )
+    queued = 0
+    for kind, ids in (("event", events), ("runbook", runbooks)):
+        for pk in ids:
+            # Once an hour at most, so a slow model download is not flooded.
+            if not cache.add(f"runwise:requeue:{kind}:{pk}", 1, timeout=3600):
+                continue
+            key = "event_id" if kind == "event" else "runbook_id"
+            chunk_and_embed.delay(**{key: str(pk)}, source_type=kind)
+            queued += 1
+    if queued:
+        logger.info("Queued %s documents again for search", queued)
+    return queued

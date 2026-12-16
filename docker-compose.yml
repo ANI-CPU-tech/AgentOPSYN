@@ -68,6 +68,10 @@ services:
   redis:
     image: redis:7
     container_name: agentopsyn_redis
+    # The queue survives a recreated container (1.11).
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
@@ -127,3 +131,4 @@ services:
 volumes:
   postgres_data:
   model_cache:
+  redis_data:

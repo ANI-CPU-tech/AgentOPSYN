@@ -42,18 +42,18 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 0.1 | Back up the database | fixed | `pg_restore -l` on the dump | live |
 | 0.2 | Cause of the 2026-12-09 empty database; daily backup | fixed | backup service wrote a dump | live |
 | 0.4 | CI results | checked | GitHub run 49866939561 passed | live |
-| 1.1 | Embedded document breaks every question | open | | |
-| 1.2 | Keyword match crashes the question | open | | |
-| 1.3 | Keyword search finds nothing for normal questions | open | | |
-| 1.4 | Failed Triage ends the run | open | | |
-| 1.5 | Null fix misses enum and anyOf inputs | open | | |
-| 1.6 | Long answers come back empty | open | | |
-| 1.7 | The AI sees too little of each result | open | | |
-| 1.8 | Nothing says the AI worker is down | open | | |
-| 1.9 | Follow-up questions have no memory | open | | |
-| 1.10 | Question from Overview can vanish | open | | |
-| 1.11 | Lost queue message: document never searchable | open | | |
-| 1.12 | Groq limits: countdown, fewer calls, usage | open | | |
+| 1.1 | Embedded document breaks every question | fixed | `knowledge.tests.EmbeddedSearchTests` (search, vector text, runbook search API) | stand-ins (real SQL and rows, stand-in model) |
+| 1.2 | Keyword match crashes the question | fixed | `agent.tests.KnowledgeSearchRunTests` | stand-ins |
+| 1.3 | Keyword search finds nothing for normal questions | fixed | `EmbeddedSearchTests.test_a_normal_question_finds_a_document_by_any_word`, `test_more_matching_words_rank_higher` | stand-ins |
+| 1.4 | Failed Triage ends the run | fixed | `agent.tests.TriageFailureTests` | unit |
+| 1.5 | Null fix misses enum and anyOf inputs | fixed | `NullInputTests.test_optional_choices_and_any_of_accept_null` | unit |
+| 1.6 | Long answers come back empty | fixed | `LlmTests.test_a_cut_off_reply_is_asked_again_with_more_room`, `test_an_empty_reply_is_asked_again_only_once` | unit |
+| 1.7 | The AI sees too little of each result | fixed | `agent.tests.EvidenceFitTests` | unit |
+| 1.8 | Nothing says the AI worker is down | fixed (backend, website) | `agent.tests.WorkerDownTests`; heartbeat seen live for both workers | unit; heartbeat live |
+| 1.9 | Follow-up questions have no memory | fixed | `agent.tests.ConversationTests` | unit |
+| 1.10 | Question from Overview can vanish | fixed | merge by id in `AgentChat.tsx`; tsc and lint | not tested in a browser yet |
+| 1.11 | Lost queue message: document never searchable | fixed | `knowledge.tests.RequeueTests`; Redis has a volume and append-only file | unit |
+| 1.12 | Groq limits: countdown, fewer calls, usage | fixed | `agent.tests.UsageTests`, `WorkerDownTests.test_a_rate_limit_wait_shows_a_countdown` | unit |
 | 2.1 | Change sent three times after a slow reply | open | | |
 | 2.2 | Undo refused after a failed check | open | | |
 | 2.3 | Approved action stuck for ever; false "running" | open | | |

@@ -11,7 +11,19 @@ interface Item {
   id: string;
   query_text: string;
   response_text: string;
+  conversation_id: string | null; // Older questions have none.
+  created_at: string;
   run: Run | null; // Older questions have none.
+}
+
+/** Questions that share a conversation id are one chat. Older ones stand alone. */
+const chatOf = (item: Item) => item.conversation_id ?? item.id;
+
+/** History can arrive after a question was sent from this page: keep both, by id (1.10). */
+function merge(older: Item[], newer: Item[]) {
+  const byId = new Map(older.map((i) => [i.id, i]));
+  for (const item of newer) byId.set(item.id, item);
+  return [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
 const POLL_MS = 1500;
@@ -25,6 +37,8 @@ const EXAMPLES = [
 export default function AgentChat({ canDecide }: { canDecide: boolean }) {
   const asked = useRef(false);
   const [items, setItems] = useState<Item[]>([]);
+  // The chat on screen. null: a new chat that has no question yet.
+  const [chat, setChat] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -40,13 +54,20 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
     const load = async () => {
       try {
         const history = await api<Item[]>("/query/history/");
-        setItems(history.reverse()); // The server sends the newest first.
+        // ?id= from the Overview page opens that question's chat; else the latest chat.
+        const wanted = new URLSearchParams(window.location.search).get("id");
+        const target = history.find((i) => i.id === wanted) ?? history[0];
+        setItems((old) => merge(history, old));
+        setChat((current) => current ?? (target ? chatOf(target) : null));
       } catch (err) {
         setError(errorText(err));
       }
     };
     void load();
   }, []);
+
+  const shown = items.filter((i) => chat !== null && chatOf(i) === chat);
+  const chats = [...new Map([...items].reverse().map((i) => [chatOf(i), i])).values()];
 
 
   // Follow unfinished questions, also after a page reload.
@@ -73,15 +94,18 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [items.length, activeIds]);
+  }, [shown.length, activeIds]);
 
   const send = async (text: string = input) => {
     if (!text.trim() || sending) return;
     setSending(true);
     setError("");
     try {
-      const item = await api<Item>("/query/", "POST", { query: text, source: "dashboard" });
-      setItems((old) => [...old, item]);
+      const body: Record<string, string> = { query: text, source: "dashboard" };
+      if (chat) body.conversation = chat;
+      const item = await api<Item>("/query/", "POST", body);
+      setItems((old) => merge(old, [item]));
+      setChat(chatOf(item));
       setInput("");
     } catch (err) {
       setError(errorText(err));
@@ -134,7 +158,30 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
 
   return (
     <div className="space-y-6">
-      {items.length === 0 ? (
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setChat(null)} disabled={chat === null} className={buttonClass("secondary", "sm")}>
+            <SparkIcon /> New chat
+          </button>
+          <label htmlFor="chat-pick" className="sr-only">
+            Earlier chats
+          </label>
+          <select
+            id="chat-pick"
+            value={chat ?? ""}
+            onChange={(e) => setChat(e.target.value || null)}
+            className="max-w-full min-w-0 flex-1 truncate rounded-md border bg-card px-2 py-1.5 text-sm sm:max-w-sm"
+          >
+            <option value="">New chat</option>
+            {chats.map((i) => (
+              <option key={chatOf(i)} value={chatOf(i)}>
+                {i.query_text.slice(0, 80)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {shown.length === 0 ? (
         <div className="flex flex-col items-center rounded-lg border bg-card-glass px-4 py-12 text-center shadow-card">
           <LogoMark className="text-5xl" />
           <h2 className="mt-4 font-display text-xl font-bold">What do you want to know?</h2>
@@ -153,7 +200,7 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
         </div>
       ) : (
         <ol className="space-y-6" aria-label="Conversation">
-          {items.map((item) => {
+          {shown.map((item) => {
             const status = item.run ? RUN_STATUS[item.run.status] : null;
             const working = isActive(item.run);
             return (

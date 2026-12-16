@@ -197,7 +197,8 @@ FERNET_KEY = os.getenv("FERNET_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 # AI model, called through LiteLLM. "groq/..." uses GROQ_API_KEY.
-AI_MODEL = os.getenv("AI_MODEL", "groq/openai/gpt-oss-20b")
+# D26: gpt-oss-120b; the 20b model failed Groq's reply parsing (B31).
+AI_MODEL = os.getenv("AI_MODEL", "groq/openai/gpt-oss-120b")
 AI_API_KEY = os.getenv("AI_API_KEY") or GROQ_API_KEY
 AI_API_BASE = os.getenv("AI_API_BASE") or None
 # Groq's free plan allows 8,000 tokens per minute, so one request must stay small.
@@ -211,6 +212,8 @@ AI_ORG_DAILY_MAX_TOKENS = int(os.getenv("AI_ORG_DAILY_MAX_TOKENS", "200000"))
 AI_ORG_DAILY_MAX_COST_USD = Decimal(os.getenv("AI_ORG_DAILY_MAX_COST_USD", "1"))
 AI_USER_MAX_ACTIVE_RUNS = int(os.getenv("AI_USER_MAX_ACTIVE_RUNS", "2"))
 AI_ORG_MAX_ALERT_RUNS_PER_HOUR = int(os.getenv("AI_ORG_MAX_ALERT_RUNS_PER_HOUR", "10"))
+# A question no worker started within this time ends with a clear reason.
+AI_QUEUE_MAX_SECONDS = int(os.getenv("AI_QUEUE_MAX_SECONDS", "600"))
 
 # Approved actions. Retries are only used for actions known to be repeatable.
 ACTION_MAX_TRIES = int(os.getenv("ACTION_MAX_TRIES", "3"))
@@ -266,6 +269,10 @@ CELERY_BEAT_SCHEDULE = {
     "restart-stuck-runs": {
         "task": "agent.tasks.restart_stuck_runs",
         "schedule": crontab(),
+    },
+    "requeue-unembedded": {
+        "task": "knowledge.tasks.requeue_unembedded",
+        "schedule": crontab(minute="*/10"),
     },
     "recover-stuck-actions": {
         "task": "approvals.executor.recover_stuck_actions",

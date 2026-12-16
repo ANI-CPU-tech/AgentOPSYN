@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -41,13 +43,24 @@ class QueryView(APIView):
         source = request.data.get("source", "dashboard")
         if source not in dict(QueryLog.SOURCE_CHOICES):
             return _error("Unknown source.")
+        conversation = request.data.get("conversation")
+        if conversation not in (None, ""):
+            # Only the person's own chat can be continued.
+            try:
+                conversation = uuid.UUID(str(conversation))
+            except ValueError:
+                return _error("Unknown chat.")
+            if not _own_queries(request).filter(conversation_id=conversation).exists():
+                return _error("Unknown chat.")
+        else:
+            conversation = None
         if not llm.is_configured():
             return _error(
                 "The AI model is not set up. Add GROQ_API_KEY to backend/.env.",
                 status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         try:
-            run = runner.start_question(request.user, text, source)
+            run = runner.start_question(request.user, text, source, conversation)
         except (runner.TooBusy, llm.LimitReached) as exc:
             return _error(str(exc), status.HTTP_429_TOO_MANY_REQUESTS)
         return Response(
@@ -181,3 +194,40 @@ class AlertRunDetailView(APIView):
             AgentRun, pk=pk, org=request.user.org, trigger="alert"
         )
         return Response(AgentRunSerializer(run).data)
+
+
+class UsageView(APIView):
+    """AI use in the last 24 hours, against the limits (D27, 1.12)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from datetime import timedelta
+
+        from django.conf import settings
+        from django.db.models import Sum
+
+        from .models import LlmUsage
+
+        since = timezone.now() - timedelta(days=1)
+        rows = LlmUsage.objects.filter(org=request.user.org, created_at__gte=since)
+
+        def total(qs):
+            sums = qs.aggregate(
+                a=Sum("prompt_tokens"), b=Sum("completion_tokens"), c=Sum("cost_usd")
+            )
+            return (sums["a"] or 0) + (sums["b"] or 0), float(sums["c"] or 0)
+
+        tokens, cost = total(rows)
+        mine, _ = total(rows.filter(run__user=request.user))
+        return Response(
+            {
+                "tokens": tokens,
+                "cost_usd": round(cost, 4),
+                "my_tokens": mine,
+                "limit_tokens": settings.AI_ORG_DAILY_MAX_TOKENS,
+                "limit_cost_usd": float(settings.AI_ORG_DAILY_MAX_COST_USD),
+                "question_limit_tokens": settings.AI_RUN_MAX_TOKENS,
+                "model": settings.AI_MODEL,
+            }
+        )

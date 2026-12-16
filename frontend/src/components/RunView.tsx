@@ -76,6 +76,39 @@ export interface Run extends RunSummary {
   steps: { stage: string; text: string }[];
   actions: RunAction[];
   tool_requests?: ToolRequest[];
+  /** What an unfinished run waits for (worker, AI limit, permission, approval). */
+  waiting?: { for: 'worker' | 'ai_limit' | 'permission' | 'approval'; until: string | null; detail: string } | null;
+  elapsed_seconds?: number;
+}
+
+/** Seconds left until an ISO time, updated every second. */
+function useSecondsLeft(until: string | null | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [until]);
+  return until ? Math.max(0, Math.ceil((new Date(until).getTime() - now) / 1000)) : 0;
+}
+
+const minutesAndSeconds = (total: number) => (total >= 60 ? `${Math.floor(total / 60)} min ${total % 60} s` : `${total} s`);
+
+/** Time used and what the run waits for (1.8, 1.12, 5.2). */
+function Waiting({ run }: { run: Run }) {
+  const left = useSecondsLeft(run.waiting?.for === 'ai_limit' ? run.waiting.until : null);
+  const waiting = run.waiting;
+  return (
+    <div className="space-y-2 text-sm">
+      {waiting?.for === 'worker' && <Notice text={waiting.detail} />}
+      {waiting?.for === 'ai_limit' && (
+        <p className="text-warning" aria-live="polite">
+          Waiting for the AI service&apos;s limit: {left} s left.
+        </p>
+      )}
+      {typeof run.elapsed_seconds === 'number' && <p className="text-xs text-muted-foreground">Time used: {minutesAndSeconds(run.elapsed_seconds)}</p>}
+    </div>
+  );
 }
 
 /** Still working: queued, running, or paused mid-way for tool permission (no answer yet). */
@@ -130,6 +163,7 @@ export default function RunView({ run, canDecide, onChange, queryId }: Props) {
             )}
           </ol>
         </div>
+        <Waiting run={run} />
         {asking.map((request) => (
           <ToolAsk key={request.id} request={request} queryId={queryId} onChange={onChange} />
         ))}

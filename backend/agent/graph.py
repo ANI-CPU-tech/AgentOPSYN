@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import secrets
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import TypedDict
 
@@ -27,15 +28,15 @@ from knowledge.retriever import semantic_search
 from . import llm
 from .guard import screen_arguments
 from .llm import AgentStop, LimitReached
-from .models import AgentRun, RunStep, ToolRequest
-from .tools import actor_for, choose, result_text, usable_tools
+from .models import AgentRun, QueryLog, RunStep, ToolRequest
+from .tools import actor_for, choose, fit, result_text, usable_tools
 
 logger = logging.getLogger(__name__)
 
 MAX_ROUNDS = 5
 MAX_CALLS_PER_ROUND = 3
 MAX_PROPOSALS = 3
-MAX_FINDING_CHARS = 5_000
+MAX_FINDING_CHARS = 8_000
 KNOWLEDGE_MIN_SIMILARITY = 0.30
 RISK_LEVELS = {0: "low", 1: "medium", 2: "high", 3: "critical"}
 URGENCIES = ["low", "medium", "high", "critical"]
@@ -121,15 +122,24 @@ def _ask(run, stage, messages, reserve=0, **kwargs):
 
     def on_wait(seconds):
         say(run, stage, f"Waiting {seconds:.0f} s for the AI service's limit")
+        # The screen counts down to this time (1.12).
+        AgentRun.objects.filter(pk=run.pk).update(
+            waiting_until=timezone.now() + timedelta(seconds=seconds)
+        )
 
-    return llm.complete(
-        run.org_id,
-        messages,
-        run=run,
-        seconds_left=lambda: _seconds_left(run) - reserve,
-        on_wait=on_wait,
-        **kwargs,
-    )
+    try:
+        return llm.complete(
+            run.org_id,
+            messages,
+            run=run,
+            seconds_left=lambda: _seconds_left(run) - reserve,
+            on_wait=on_wait,
+            **kwargs,
+        )
+    finally:
+        AgentRun.objects.filter(pk=run.pk, waiting_until__isnull=False).update(
+            waiting_until=None
+        )
 
 
 def _data(label, text):
@@ -138,14 +148,13 @@ def _data(label, text):
     return f'<data-{tag} source="{label}">\n{text}\n</data-{tag}>'
 
 
-def _evidence(findings, budget):
-    """All findings, sharing the space fairly. Newer ones keep more."""
+def _evidence(findings, budget, question=""):
+    """All findings, sharing the space fairly. Newer ones keep more. A result
+    that does not fit keeps its shape and the parts closest to the question."""
     parts, left = [], budget
     for i, item in enumerate(reversed(findings)):
         share = max(left // (len(findings) - i), 300)
-        text = item["text"]
-        if len(text) > share:
-            text = text[:share] + "\n[The rest was cut.]"
+        text = fit(item["text"], share, question)
         block = f"[{item['id']}] {_data(item['id'], item['label'] + chr(10) + text)}"
         left -= len(block)
         parts.append(block)
@@ -161,7 +170,43 @@ def _question(run):
     team = run.user.team
     if team and team.repo_full_name:
         text += f"\nThe person's workspace repository is {team.repo_full_name[:200]}."
-    return text
+    return text + _earlier_turns(run)
+
+
+EARLIER_TURNS = 3
+EARLIER_CHARS = 2400
+
+
+def _earlier_turns(run):
+    """The last few questions and answers of the same chat, so a follow-up such
+    as "When did she last commit?" knows who "she" is (1.9). Only the asker's own
+    questions; the answers can hold tool data, so they are marked as data."""
+    log = run.query_log
+    if log is None or log.conversation_id is None:
+        return ""
+    turns = (
+        QueryLog.objects.filter(
+            org_id=run.org_id,
+            user_id=run.user_id,
+            conversation_id=log.conversation_id,
+            created_at__lt=log.created_at,
+        )
+        .exclude(pk=log.pk)
+        .order_by("-created_at")[:EARLIER_TURNS]
+    )
+    parts, left = [], EARLIER_CHARS
+    for turn in turns:  # Newest first, so the latest turn always fits.
+        answer = (turn.response_text or "(no answer)")[:1200]
+        block = f"Q: {turn.query_text[:600]}\nA: {answer}"
+        if len(block) > left:
+            break
+        parts.append(block)
+        left -= len(block)
+    if not parts:
+        return ""
+    return "\n\nEarlier in this chat, oldest first:\n" + _data(
+        "earlier-chat", "\n\n".join(reversed(parts))
+    )
 
 
 def _arguments(call):
@@ -238,6 +283,9 @@ def triage(state: State):
     result = {"service": "", "urgency": "medium", "wants_change": False, "look_for": ""}
     names = {}
     try:
+        if not (usable_tools(run, True) or usable_tools(run, False)):
+            # Sorting only picks tools; with none, it would waste an AI call.
+            raise ValueError("no tools")
         reply = _ask(
             run,
             "triage",
@@ -270,8 +318,10 @@ def triage(state: State):
             name = str(data.get(kind) or "").replace("\x00", "").strip()[:100]
             if name:
                 names[kind] = name
-    except (ValueError, AttributeError):
-        pass  # Sorting only helps; the safe defaults are fine.
+    except (ValueError, AttributeError, LimitReached):
+        # Sorting only helps; the safe defaults are fine. A busy or refusing AI
+        # service here must not end the question: later steps say if it stays so.
+        pass
     AgentRun.objects.filter(pk=run.pk).update(
         service=result["service"], urgency=result["urgency"]
     )
@@ -295,16 +345,24 @@ def triage(state: State):
 def _search_knowledge(run):
     say(run, "investigate", "Searching saved knowledge")
     team = run.user.team if run.user else None
-    found = semantic_search(
-        query=run.input_text[:2000],
-        org_id=str(run.org_id),
-        top_k=4,
-        repo_name=team.repo_full_name if team else "",
-    )
+    try:
+        found = semantic_search(
+            query=run.input_text[:2000],
+            org_id=str(run.org_id),
+            top_k=4,
+            repo_name=team.repo_full_name if team else "",
+        )
+    except Exception:
+        # Saved knowledge only adds context; a broken search must not end the run.
+        logger.exception("Knowledge search failed for run %s", run.pk)
+        return []
     findings = []
     for row in found["results"]:
         own_event = run.event_id and row["event_id"] == str(run.event_id)
-        if row["similarity"] < KNOWLEDGE_MIN_SIMILARITY or own_event:
+        # Keyword-only matches have no similarity; they share words with the question.
+        similarity = row.get("similarity")
+        low = similarity is not None and similarity < KNOWLEDGE_MIN_SIMILARITY
+        if low or own_event:
             continue
         findings.append(
             {
@@ -471,7 +529,8 @@ def investigate(state: State):
                 {
                     "role": "user",
                     "content": f"{_question(run)}\n\nCalls already made:\n{earlier}\n\n"
-                    f"Facts so far:\n{_evidence(findings, max(budget, 2000))}{known}"
+                    f"Facts so far:\n{_evidence(findings, max(budget, 2000), run.input_text)}"
+                    f"{known}"
                     f"{retry}",
                 },
             ],
@@ -793,7 +852,7 @@ def _read(run, item, arguments, number, request=None):
         result = service.call_tool(
             user, tool, arguments, read_only=True, run=run, tool_request=request
         )
-        text = result_text(result, MAX_FINDING_CHARS) or "Empty result."
+        text = result_text(result, MAX_FINDING_CHARS, run.input_text) or "Empty result."
         finding["text"] = text
         finding["url"] = _source_url(text)
         finding["failed"] = result.is_error
@@ -837,7 +896,7 @@ def plan(state: State):
                 {
                     "role": "user",
                     "content": f"{_question(run)}\n\nFacts:\n"
-                    f"{_evidence(state['findings'], max(budget, 2000))}",
+                    f"{_evidence(state['findings'], max(budget, 2000), run.input_text)}",
                 },
             ],
             tools=functions,
@@ -979,7 +1038,7 @@ def answer(state: State):
                 {
                     "role": "user",
                     "content": f"{_question(run)}\n\nFacts:\n"
-                    f"{_evidence(findings, settings.AI_MAX_PROMPT_CHARS - 6500)}",
+                    f"{_evidence(findings, settings.AI_MAX_PROMPT_CHARS - 6500, run.input_text)}",
                 },
             ],
             max_tokens=1000,

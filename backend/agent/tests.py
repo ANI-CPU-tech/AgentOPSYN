@@ -146,13 +146,13 @@ class QuestionTests(AgentTestCase):
             },
             {"content": "Unrelated.", "similarity": 0.1, "event_id": None},
         ]
-        run = self.ask(replies=[TRIAGE, said("The disk was full [S1].")])
+        run = self.ask(replies=[said("The disk was full [S1].")])
         self.assertEqual(len(run.sources), 1)
         self.assertTrue(run.grounded)
         self.assertTrue(run.sources[0]["url"].endswith("/runbooks/rb-1"))
 
     def test_made_up_sources_are_removed(self):
-        run = self.ask(replies=[TRIAGE, said("It broke [S7] again 【S9†L1】.")])
+        run = self.ask(replies=[said("It broke [S7] again 【S9†L1】.")])
         self.assertEqual(run.answer, "It broke  again .")
         self.assertFalse(run.grounded)
 
@@ -199,7 +199,9 @@ class QuestionTests(AgentTestCase):
         self.assertEqual(len(run.sources), 1)
 
     def test_stop_with_nothing_found_is_a_clear_failure(self):
-        run = self.ask(replies=[llm.LimitReached("The AI service is busy.")])
+        # Triage goes on without the AI (1.4); the answer step then fails clearly.
+        busy = llm.LimitReached("The AI service is busy.")
+        run = self.ask(replies=[busy, busy])
         self.assertEqual((run.status, run.error), ("failed", "The AI service is busy."))
 
     def test_unexpected_error_hides_details(self):
@@ -224,7 +226,7 @@ class QuestionTests(AgentTestCase):
         self.assertEqual(reply.status_code, 429)
 
     def test_null_character_is_removed(self):
-        run = self.ask("a\x00b", replies=[TRIAGE, said("bad\x00 text")])
+        run = self.ask("a\x00b", replies=[said("bad\x00 text")])
         self.assertEqual((run.input_text, run.answer), ("ab", "bad text"))
 
 
@@ -867,6 +869,34 @@ class LlmTests(TestCase):
             self.ask(seconds_left=lambda: 0)
         self.completion.assert_not_called()
 
+    def cut_reply(self, content="", reason="length"):
+        return litellm.ModelResponse(
+            model="groq/openai/gpt-oss-20b",
+            choices=[
+                {
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": reason,
+                }
+            ],
+            usage={"prompt_tokens": 10, "completion_tokens": 1000, "total_tokens": 1010},
+        )
+
+    def test_a_cut_off_reply_is_asked_again_with_more_room(self):
+        # 1.6: reasoning tokens count towards max_tokens, so the answer was empty.
+        self.completion.side_effect = [self.cut_reply(""), self.reply()]
+        self.assertEqual(self.ask(max_tokens=1000).content, "hi")
+        sizes = [c.kwargs["max_tokens"] for c in self.completion.call_args_list]
+        self.assertEqual(sizes, [1000, 2000])
+
+    def test_an_empty_reply_is_asked_again_only_once(self):
+        self.completion.side_effect = [
+            self.cut_reply("", "stop"),
+            self.cut_reply("", "stop"),
+            self.reply(),
+        ]
+        self.assertEqual(self.ask().content, "")
+        self.assertEqual(self.completion.call_count, 2)
+
     def test_bad_tool_call_is_retried(self):
         self.completion.side_effect = [
             self.error(litellm.BadRequestError, '{"code":"tool_use_failed"}', code=400), self.reply()
@@ -1096,6 +1126,39 @@ class NullInputTests(SimpleTestCase):
         self.assertEqual(small["properties"]["org"]["type"], "string")
         self.assertEqual(small["properties"]["user"]["type"], ["string", "null"])
         self.assertEqual(schema["properties"]["user"]["type"], "string")  # Untouched.
+
+    def test_optional_choices_and_any_of_accept_null(self):
+        # 1.5: a fixed list of values or anyOf refused null before.
+        from jsonschema import Draft202012Validator
+
+        schema = {
+            "type": "object",
+            "required": ["owner"],
+            "properties": {
+                "owner": {"type": "string"},
+                "state": {"type": "string", "enum": ["open", "closed"]},
+                "sort": {"enum": ["created", "updated"]},
+                "since": {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+                "kind": {"oneOf": [{"type": "string"}, {"type": "boolean"}]},
+                "page": {"$ref": "#/$defs/page"},
+            },
+            "$defs": {"page": {"type": "integer"}},
+        }
+        small = tools.compact_schema(schema)
+        nulls = {
+            "owner": "acme",
+            "state": None,
+            "sort": None,
+            "since": None,
+            "kind": None,
+            "page": None,
+        }
+        Draft202012Validator(small).validate(nulls)
+        self.assertEqual(small["properties"]["state"]["enum"], ["open", "closed", None])
+        with self.assertRaises(Exception):
+            Draft202012Validator(small).validate({**nulls, "owner": None})
+        with self.assertRaises(Exception):
+            Draft202012Validator(small).validate({**nulls, "state": "merged"})
 
     def test_null_inputs_are_left_out_of_the_call(self):
         call = SimpleNamespace(
@@ -1327,3 +1390,260 @@ class FailedCallRecoveryTests(SimpleTestCase):
         run = SimpleNamespace(input_text="What does my page React notes contain?")
         self.assertIn("search", graph._wanted(run, self.state(True)))
         self.assertNotIn("search", graph._wanted(run, self.state(False)))
+
+
+class KnowledgeSearchRunTests(AgentTestCase):
+    """The real search runs inside a question. Only the models are stand-ins."""
+
+    def setUp(self):
+        super().setUp()
+        from knowledge import retriever
+        from knowledge.models import Embedding
+        from runbooks.models import Runbook
+
+        self.retriever = retriever
+        self.start_patch(graph, "semantic_search", new=retriever.hybrid_search)
+        runbook = Runbook.objects.create(
+            org=self.org,
+            title="Checkout latency",
+            content="Checkout is slow when the redis cache is full.",
+            status="published",
+        )
+        Embedding.objects.create(
+            org=self.org,
+            runbook=runbook,
+            context_chunk="Checkout is slow when the redis cache is full.",
+            embedding_v2=[1.0] + [0.0] * 1023,
+            chunk_index=0,
+        )
+
+    def test_keyword_match_while_the_search_model_loads(self):
+        from knowledge.tasks import ModelNotReady
+
+        with mock.patch.object(
+            self.retriever, "encode_query", side_effect=ModelNotReady
+        ):
+            run = self.ask(
+                "Why is checkout slow?",
+                replies=[said("The redis cache is full [S1].")],
+            )
+        self.assertEqual(run.status, "done", run.error)
+        self.assertEqual(run.sources[0]["kind"], "knowledge")
+        self.assertTrue(run.grounded)
+
+    def test_unrelated_question_with_the_model_loaded(self):
+        with mock.patch.object(
+            self.retriever, "encode_query", return_value=[0.0, 1.0] + [0.0] * 1022
+        ):
+            run = self.ask(
+                "What GitHub account am I logged in as?",
+                replies=[TRIAGE, said("No tool could answer this.")],
+            )
+        self.assertEqual(run.status, "done", run.error)
+        self.assertEqual(run.sources, [])
+
+
+class TriageFailureTests(AgentTestCase):
+    def test_a_failed_triage_goes_on_with_safe_defaults(self):
+        self.ready_tool()
+        run = self.ask(
+            replies=[
+                llm.LimitReached("The AI model could not process this request."),
+                said("", READ),
+                said("DONE"),
+                said("It said hello [S1]."),
+            ]
+        )
+        self.assertEqual((run.status, run.answer), ("done", "It said hello [S1]."), run.error)
+
+
+class EvidenceFitTests(SimpleTestCase):
+    """1.7: with several results, each keeps its shape and the parts that matter."""
+
+    def commits(self, special=None):
+        rows = [
+            {"sha": f"{i:040d}", "commit": {"message": f"Update docs part {i} " + "x" * 60}}
+            for i in range(30)
+        ]
+        if special:
+            rows[-1]["commit"]["message"] = special
+        return json.dumps(rows)
+
+    def test_the_item_that_matches_the_question_is_kept(self):
+        findings = [
+            {"id": f"S{i}", "label": "GitHub: list_commits", "text": self.commits()}
+            for i in range(1, 4)
+        ]
+        findings.insert(
+            0,
+            {
+                "id": "S0",
+                "label": "GitHub: list_commits",
+                "text": self.commits("Raise the redis cache size for checkout"),
+            },
+        )
+        text = graph._evidence(findings, 8000, "Why is the redis cache full?")
+        self.assertIn("Raise the redis cache size", text)
+        self.assertIn("closest to the question", text)
+        self.assertLess(len(text), 8000 + 2000)
+
+    def test_cut_json_stays_json(self):
+        text = tools.fit(self.commits(), 1500, "docs part 29")
+        body, note = text.rsplit("\n", 1)
+        rows = json.loads(body)
+        self.assertLess(len(rows), 30)
+        self.assertIn("part 29 ", rows[-1]["commit"]["message"])
+        self.assertIn("The rest was cut", note)
+
+    def test_long_values_are_shortened_before_items_are_dropped(self):
+        data = {"title": "Checkout outage", "body": "b" * 5000, "number": 7}
+        text = tools.fit(json.dumps(data), 1200)
+        self.assertIn('"number":7', text)
+        self.assertIn("shortened", text)
+
+    def test_plain_text_keeps_matching_lines(self):
+        lines = [f"line {i} about nothing" for i in range(400)]
+        lines[350] = "The redis cache was full at 09:00."
+        text = tools.fit("\n".join(lines), 1000, "Why was redis full?")
+        self.assertIn("The redis cache was full", text)
+        self.assertTrue(text.endswith("[Some lines were cut.]"))
+        self.assertLessEqual(len(text), 1000)
+
+    def test_noise_keys_are_removed(self):
+        result = ToolResult(
+            is_error=False,
+            content=[
+                {
+                    "type": "text",
+                    "text": json.dumps(
+                        {"login": "ani", "node_id": "x", "site_admin": False, "_links": {}}
+                    ),
+                }
+            ],
+        )
+        self.assertEqual(tools.result_text(result, 1000), '{"login":"ani"}')
+
+
+class WorkerDownTests(AgentTestCase):
+    """1.8: the person is told when no AI worker runs, and is not locked out."""
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+
+        cache.clear()
+
+    def age(self, run, seconds):
+        old = timezone.now() - timedelta(seconds=seconds)
+        AgentRun.objects.filter(pk=run.pk).update(created_at=old, updated_at=old)
+
+    def detail(self, run):
+        return self.api(self.admin).get(f"/api/query/{run.query_log_id}/").data["run"]
+
+    def test_worker_down_is_said_after_15_seconds(self):
+        run = self.ask()
+        self.assertIsNone(self.detail(run)["waiting"])
+        self.age(run, 20)
+        waiting = self.detail(run)["waiting"]
+        self.assertEqual(waiting["for"], "worker")
+        self.assertIn("AI worker is not running", waiting["detail"])
+
+    def test_a_live_worker_is_not_reported_down(self):
+        from agent import heartbeat
+
+        run = self.ask()
+        self.age(run, 20)
+        heartbeat.beat(["agent"])
+        self.assertIsNone(self.detail(run)["waiting"])
+
+    def test_dead_questions_do_not_lock_the_person_out(self):
+        from agent import heartbeat
+
+        for _ in range(2):
+            self.age(self.ask(), 20)
+        self.assertEqual(
+            self.api(self.admin).post("/api/query/", {"query": "Third"}).status_code, 202
+        )
+        heartbeat.beat(["agent"])
+        self.assertEqual(
+            self.api(self.admin).post("/api/query/", {"query": "Fourth"}).status_code, 429
+        )
+
+    @override_settings(AI_QUEUE_MAX_SECONDS=60)
+    def test_a_question_no_worker_started_ends_with_a_reason(self):
+        run = self.ask()
+        self.age(run, 120)
+        runner.restart_stuck()
+        run.refresh_from_db()
+        self.assertEqual(run.status, "failed")
+        self.assertIn("did not start this question", run.error)
+
+    def test_a_rate_limit_wait_shows_a_countdown(self):
+        run = self.ask()
+        until = timezone.now() + timedelta(seconds=30)
+        AgentRun.objects.filter(pk=run.pk).update(status="running", waiting_until=until)
+        from agent import heartbeat
+
+        heartbeat.beat(["agent"])
+        waiting = self.detail(run)["waiting"]
+        self.assertEqual(waiting["for"], "ai_limit")
+        self.assertEqual(waiting["until"], until.isoformat())
+
+
+class ConversationTests(AgentTestCase):
+    """1.9: a follow-up sees the earlier question and answer of the same chat."""
+
+    def test_follow_up_sees_the_earlier_turn(self):
+        first = self.ask("Who was the last committer?", replies=[said("It was octocat.")])
+        conversation = first.query_log.conversation_id
+        self.model.reset_mock()
+        reply = self.api(self.admin).post(
+            "/api/query/",
+            {"query": "When did she last commit?", "conversation": str(conversation)},
+            format="json",
+        )
+        self.assertEqual(reply.status_code, 202, reply.data)
+        self.assertEqual(reply.data["conversation_id"], str(conversation))
+        run = AgentRun.objects.get(query_log_id=reply.data["id"])
+        self.run_with(run, said("Yesterday."))
+        prompt = self.prompts()[0]
+        self.assertIn("Earlier in this chat", prompt)
+        self.assertIn("It was octocat.", prompt)
+
+    def test_a_new_chat_has_no_memory(self):
+        self.ask("Who was the last committer?", replies=[said("It was octocat.")])
+        self.model.reset_mock()
+        self.ask("When did she last commit?", replies=[TRIAGE, said("I do not know.")])
+        self.assertNotIn("octocat", self.prompts()[0])
+
+    def test_someone_elses_chat_cannot_be_continued(self):
+        first = self.ask("Who?", replies=[TRIAGE, said("Secret answer.")])
+        reply = self.api(self.engineer).post(
+            "/api/query/",
+            {"query": "And?", "conversation": str(first.query_log.conversation_id)},
+            format="json",
+        )
+        self.assertEqual(reply.status_code, 400)
+
+
+class UsageTests(AgentTestCase):
+    """1.12: usage is shown, and a question with no tools skips Triage."""
+
+    def test_usage_against_the_limits(self):
+        run = self.ask(replies=[said("Hi.")])
+        LlmUsage.objects.create(
+            org=self.org, run=run, model="m", prompt_tokens=900, completion_tokens=100, cost_usd="0.002"
+        )
+        LlmUsage.objects.create(
+            org=self.other_org, model="m", prompt_tokens=10**6, completion_tokens=0, cost_usd="1"
+        )
+        data = self.api(self.admin).get("/api/usage/").data
+        self.assertEqual((data["tokens"], data["my_tokens"]), (1000, 1000))
+        from django.conf import settings
+
+        self.assertEqual(data["limit_tokens"], settings.AI_ORG_DAILY_MAX_TOKENS)
+        self.assertEqual(self.api(self.engineer).get("/api/usage/").data["my_tokens"], 0)
+
+    def test_no_tools_means_one_ai_call(self):
+        self.ask(replies=[said("General answer.")])
+        self.assertEqual(self.model.call_count, 1)
