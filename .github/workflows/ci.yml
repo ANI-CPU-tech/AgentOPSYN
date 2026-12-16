@@ -46,7 +46,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - name: Install CPU PyTorch
-        run: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.4.1
+        run: pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1
       - name: Install Python packages
         run: pip install -r backend/requirements.txt
       - name: Django checks
@@ -81,6 +81,7 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run lint
+      - run: npm run check:contrast
       - run: npm run build
 
   containers:
