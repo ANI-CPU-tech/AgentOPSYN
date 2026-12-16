@@ -12,7 +12,7 @@ RUN useradd --create-home --uid 1000 app \
 WORKDIR /app
 
 RUN pip install --no-cache-dir --default-timeout=1000 \
-    torch==2.4.1 \
+    torch==2.7.1 \
     --index-url https://download.pytorch.org/whl/cpu
 
 # pg_dump, pg_restore, createdb, and dropdb are used by scripts/backup.sh and
@@ -24,6 +24,9 @@ RUN apt-get update \
 COPY requirements.txt requirements-otel.txt .
 RUN pip install --no-cache-dir --default-timeout=1000 -r requirements.txt \
     && pip install --no-cache-dir --default-timeout=1000 -r requirements-otel.txt
+# Fail the build if a requirement replaced the CPU torch above (for example
+# with a multi-GB CUDA build after a version conflict).
+RUN python -c "import torch; v = torch.__version__; assert v == '2.7.1+cpu', v"
 
 COPY --chown=app:app . .
 USER app

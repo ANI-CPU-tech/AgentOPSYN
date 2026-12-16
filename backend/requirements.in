@@ -10,7 +10,8 @@ celery
 redis
 pgvector
 numpy<2
-# Newer releases break with the torch 2.4.1 pinned in the Dockerfile
+# Kept below these majors with the torch pinned in the Dockerfile (2.7.1: transformers needs
+# 2.6+ to load bge-m3, and 2.6 conflicts with sympy 1.14)
 sentence-transformers<4
 transformers<5
 requests

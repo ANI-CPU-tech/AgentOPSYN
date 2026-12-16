@@ -220,6 +220,14 @@ ACTION_RETRY_DELAYS = [
 # A worker that dies mid-action leaves it "executing". After this long, a
 # periodic task marks the result unknown and pages instead of retrying blindly.
 ACTION_STUCK_AFTER_SECONDS = int(os.getenv("ACTION_STUCK_AFTER_SECONDS", "600"))
+# After a Kubernetes change, wait this long for the rollout to finish before
+# the check fails. Must stay well below ACTION_STUCK_AFTER_SECONDS.
+ACTION_VERIFY_SECONDS = int(os.getenv("ACTION_VERIFY_SECONDS", "300"))
+ACTION_VERIFY_INTERVAL_SECONDS = int(os.getenv("ACTION_VERIFY_INTERVAL_SECONDS", "10"))
+if ACTION_VERIFY_SECONDS + 60 > ACTION_STUCK_AFTER_SECONDS:
+    raise ImproperlyConfigured(
+        "ACTION_VERIFY_SECONDS must be at least 60 s below ACTION_STUCK_AFTER_SECONDS."
+    )
 # F2 is open: who receives "page on-call". Until the owner decides, configure one
 # of these. With neither set, the failure is logged and shown on the action.
 PAGING_WEBHOOK_URL = os.getenv("PAGING_WEBHOOK_URL", "").strip()

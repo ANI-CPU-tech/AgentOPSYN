@@ -104,7 +104,10 @@ services:
 
   worker:
     <<: *backend
-    command: ["celery", "-A", "backend", "worker", "-l", "info"]
+    # Threads share one copy of the search model (about 2 GB of memory). The
+    # default process pool would load one copy per CPU.
+    command:
+      ["celery", "-A", "backend", "worker", "-l", "info", "-P", "threads", "-c", "4"]
 
   agent:
     <<: *backend
