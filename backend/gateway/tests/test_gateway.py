@@ -478,10 +478,12 @@ class AddressTests(SimpleTestCase):
             "127.0.0.1", "10.0.0.1", "172.17.0.1", "192.168.1.1", "169.254.169.254",
             "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::",
             "fe80::1", "fe80::1%eth0", "fc00::1", "::ffff:127.0.0.1", "::ffff:8.8.8.8x",
-            "64:ff9b::a00:1", "2002:7f00:1::", "ff02::1", "not-an-ip", "",
+            "64:ff9b::a00:1", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe",
+            "2002:7f00:1::", "ff02::1", "not-an-ip", "",
         ):
             self.assertFalse(net.is_public_ip(ip), ip)
-        for ip in ("8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"):
+        # NAT64 (DNS64 networks): the IPv4 inside decides.
+        for ip in ("8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "64:ff9b::808:808"):
             self.assertTrue(net.is_public_ip(ip), ip)
 
     def test_unsafe_addresses(self):

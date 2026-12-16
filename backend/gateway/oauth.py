@@ -73,7 +73,7 @@ def is_local():
 def client_metadata():
     """What we tell a sign-in service about this app."""
     return {
-        "client_name": "AgentOPSYN",
+        "client_name": "RunWISE",
         "client_uri": settings.FRONTEND_URL,
         "redirect_uris": [redirect_uri()],
         "grant_types": ["authorization_code", "refresh_token"],
@@ -130,7 +130,7 @@ async def _discover(url) -> Discovery:
         "params": {
             "protocolVersion": "2025-11-25",
             "capabilities": {},
-            "clientInfo": {"name": "AgentOPSYN", "version": "1.0"},
+            "clientInfo": {"name": "RunWISE", "version": "1.0"},
         },
     }
     headers = {"Accept": "application/json, text/event-stream"}

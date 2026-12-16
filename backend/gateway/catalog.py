@@ -48,7 +48,7 @@ CONNECTORS = [
     Connector("airtable", "Airtable", _TALK, "Tables and records", "https://mcp.airtable.com/mcp"),
     Connector("datadog", "Datadog", _WATCH, "Logs, metrics, and monitors (US1 region)", "https://mcp.datadoghq.com/v1/mcp"),
     Connector("sentry", "Sentry", _WATCH, "Errors and crash reports", "https://mcp.sentry.dev/mcp"),
-    Connector("pagerduty", "PagerDuty", _WATCH, "Incidents and on-call", "https://mcp.pagerduty.com/mcp", True, "https://developer.pagerduty.com/", "", "Works without an app once AgentOPSYN has a public HTTPS address."),
+    Connector("pagerduty", "PagerDuty", _WATCH, "Incidents and on-call", "https://mcp.pagerduty.com/mcp", True, "https://developer.pagerduty.com/", "", "Works without an app once RunWISE has a public HTTPS address."),
     Connector("newrelic", "New Relic", _WATCH, "Performance and alerts", "https://mcp.newrelic.com/mcp/"),
     Connector("honeycomb", "Honeycomb", _WATCH, "Traces and queries", "https://mcp.honeycomb.io/mcp"),
     Connector("incidentio", "incident.io", _WATCH, "Incidents and follow-ups", "https://mcp.incident.io/mcp"),

@@ -23,7 +23,7 @@ TOOL_TIERS = {
 
 
 class Command(BaseCommand):
-    help = "Add or update the AgentOPSYN operations MCP server and review its tools."
+    help = "Add or update the RunWISE operations MCP server and review its tools."
 
     def add_arguments(self, parser):
         parser.add_argument("--url", required=True, help="Streamable HTTP URL, ending /mcp")

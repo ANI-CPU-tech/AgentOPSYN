@@ -15,7 +15,7 @@ from referencing.exceptions import Unresolvable
 
 from . import audit, client, oauth, policy
 from .errors import GatewayError, NeedsApproval, NeedsSignIn, NotAllowed
-from .models import McpConnection, McpTool
+from .models import McpConnection, McpTool, ToolGrant
 
 logger = logging.getLogger(__name__)
 
@@ -188,13 +188,63 @@ def is_read_only(tool) -> bool:
     return tool.risk_tier == 0 and not tool.annotations.get("destructive_hint")
 
 
-def decide(user, tool, read_only=False, *, approved=False, approval=None):
+def offerable(tool) -> bool:
+    """A person may approve this tool in the chat (D19).
+
+    A tool that changed or vanished waits for an admin's review, and an admin
+    can turn a reviewed tool off for everyone.
+    """
+    return tool.status == "new" or (tool.status == "reviewed" and tool.allowed)
+
+
+def can_ask(tool) -> bool:
+    """A read-only tool the person may allow for themselves in the chat (D19).
+
+    The server's own hints decide this, and the policy checks them again.
+    """
+    hints = tool.annotations
+    return (
+        offerable(tool)
+        and bool(hints.get("read_only_hint"))
+        and not hints.get("destructive_hint")
+    )
+
+
+def grant_for(user, tool, arguments=None, *, request=None, run=None) -> str:
+    """The person's own permission for this read: "once", "always" or "none".
+
+    "once" is a chat answer for this run, this tool version, and these inputs.
+    "always" is saved for this person and this tool version only.
+    """
+    if not can_ask(tool):
+        return "none"
+    if request is not None:
+        exact = (
+            request.org_id == user.org_id
+            and request.user_id == user.pk
+            and request.tool_id == tool.pk
+            and request.run_id == getattr(run, "pk", None)
+            and request.status == "allowed"
+            and request.fingerprint == tool.fingerprint
+            and request.arguments == arguments
+        )
+        return "once" if exact else "none"
+    saved = ToolGrant.objects.filter(
+        org_id=user.org_id, user=user, tool=tool, fingerprint=tool.fingerprint
+    )
+    return "always" if saved.exists() else "none"
+
+
+def decide(
+    user, tool, read_only=False, *, approved=False, approval=None, grant="none"
+):
     server = tool.server
     return policy.decide(
         {
             "read_only": read_only,
             "approved": bool(approved),
             "approval": approval or {},
+            "grant": grant,
             "user": {
                 "id": str(user.pk),
                 "role": user.role,
@@ -209,6 +259,7 @@ def decide(user, tool, read_only=False, *, approved=False, approval=None):
                 "status": tool.status,
                 "risk_tier": tool.risk_tier,
                 "destructive_hint": bool(tool.annotations.get("destructive_hint")),
+                "read_only_hint": bool(tool.annotations.get("read_only_hint")),
             },
         }
     )
@@ -273,6 +324,7 @@ def call_tool(
     run=None,
     approved_action=None,
     undo_action=None,
+    tool_request=None,
 ) -> client.ToolResult:
     """`read_only` blocks every tool that can change something, whatever the policy."""
     server = tool.server
@@ -313,14 +365,22 @@ def call_tool(
         check_arguments(
             tool, arguments, MAX_AI_ARGUMENT_BYTES if run else MAX_ARGUMENT_BYTES
         )
-        if read_only and not is_read_only(tool):
+        grant = (
+            grant_for(user, tool, arguments, request=tool_request, run=run)
+            if read_only
+            else "none"
+        )
+        if read_only and not is_read_only(tool) and grant == "none":
             raise NotAllowed("Only read-only tools may be used here.")
+        if grant != "none":
+            context["grant"] = grant
         decision, reason = decide(
             user,
             tool,
             read_only,
             approved=approved_action is not None or undo_action is not None,
             approval=approval,
+            grant=grant,
         )
         if decision == "needs_approval":
             raise NeedsApproval(reason)

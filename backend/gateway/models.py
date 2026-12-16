@@ -209,3 +209,22 @@ class AuditEntry(models.Model):
                 fields=["org_id", "sequence"], name="unique_audit_sequence_per_org"
             )
         ]
+
+
+class ToolGrant(models.Model):
+    """One person's "Always allow" for one exact version of a read-only tool (D19).
+
+    It covers only that person. A new tool version needs a new grant.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    org = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="+")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="tool_grants")
+    tool = models.ForeignKey(McpTool, on_delete=models.CASCADE, related_name="grants")
+    fingerprint = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "tool"], name="unique_tool_grant")
+        ]

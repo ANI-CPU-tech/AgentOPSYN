@@ -36,7 +36,11 @@ def is_public_ip(value: str) -> bool:
         # IPv6 forms that carry an IPv4 address inside.
         if ip.ipv4_mapped:
             ip = ip.ipv4_mapped
-        elif ip.sixtofour or ip.teredo or ip in _NAT64:
+        elif ip in _NAT64:
+            # DNS64 networks (some hotspots) answer with 64:ff9b::<IPv4>. The
+            # translator connects to that IPv4, so that is the one to check.
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip.sixtofour or ip.teredo:
             return False
     return ip.is_global and not ip.is_multicast
 
@@ -154,7 +158,7 @@ class GuardedTransport(httpx2.AsyncHTTPTransport):
 def make_client(transport=None, headers=None) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
         transport=transport or GuardedTransport(),
-        headers={"User-Agent": "AgentOPSYN", **(headers or {})},
+        headers={"User-Agent": "RunWISE", **(headers or {})},
         timeout=TIMEOUT,
         follow_redirects=False,
         trust_env=False,

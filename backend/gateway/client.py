@@ -104,7 +104,7 @@ async def _session(url, token, work):
                 )
                 async with Client(
                     stream,
-                    client_info=Implementation(name="AgentOPSYN", version="1.0"),
+                    client_info=Implementation(name="RunWISE", version="1.0"),
                     read_timeout_seconds=CALL_TIMEOUT_SECONDS,
                     cache=None,
                 ) as client:

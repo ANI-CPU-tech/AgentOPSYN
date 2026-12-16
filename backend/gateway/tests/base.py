@@ -16,14 +16,20 @@ def fake_opa(data):
     tool = data["tool"]
     if (
         not data["server"]["enabled"]
-        or not tool["allowed"]
-        or tool["status"] != "reviewed"
+        or tool["status"] not in ("new", "reviewed")
+        or (tool["status"] == "reviewed" and not tool["allowed"])
         or data["user"]["org_id"] != data["server"]["org_id"]
+        or data.get("grant") not in ("none", "once", "always")
     ):
         return "deny", "denied"
-    if data.get("read_only"):
-        if tool["risk_tier"] != 0 or tool["destructive_hint"]:
-            return "deny", "read only"
+    tier = 2 if tool["risk_tier"] == 0 and tool["destructive_hint"] else tool["risk_tier"]
+    read_ok = (tool["allowed"] and tool["status"] == "reviewed" and tier == 0) or (
+        data["grant"] in ("once", "always")
+        and tool.get("read_only_hint")
+        and not tool["destructive_hint"]
+    )
+    if data.get("read_only") and not read_ok:
+        return "deny", "read only"
     if data.get("approved"):
         approval = data.get("approval") or {}
         if (
@@ -33,9 +39,10 @@ def fake_opa(data):
             or not approval.get("action_id")
         ):
             return "deny", "bad approval"
-        return "allow", "approved"
-    if tool["risk_tier"] == 0 and not tool["destructive_hint"]:
+    if read_ok:
         return "allow", "ok"
+    if data.get("approved"):
+        return "allow", "approved"
     return "needs_approval", "approval"
 
 
