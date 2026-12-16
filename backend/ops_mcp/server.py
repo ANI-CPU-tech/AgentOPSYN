@@ -1,4 +1,4 @@
-"""AgentOPSYN's own MCP server for a small, reviewed set of operations.
+"""RunWISE's own MCP server for a small, reviewed set of operations.
 
 Run it with `python -m ops_mcp.server`. The gateway is still the only door the
 AI uses; this server is another MCP server from the gateway's point of view.
@@ -16,12 +16,12 @@ from . import actions
 logger = logging.getLogger(__name__)
 
 server = MCPServer(
-    name="AgentOPSYN Operations",
-    title="AgentOPSYN Operations",
+    name="RunWISE Operations",
+    title="RunWISE Operations",
     description="Approved restarts, scaling, rollbacks, Jira issues, and Slack messages.",
     version="1.0",
     instructions=(
-        "Every change needs a person's approval in AgentOPSYN. Use the read-only "
+        "Every change needs a person's approval in RunWISE. Use the read-only "
         "status tool to check the result."
     ),
 )

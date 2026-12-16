@@ -24,6 +24,7 @@ class FakeGateway:
         self.state = {"replicas": 3, "available_replicas": 3, "ready": True, "revision": 1}
         self.error = None
         self.apply_scale = True
+        self.rollout = []  # States read one after another, before self.state.
 
     def info(self, tool=None):
         tool = tool or self.tool
@@ -43,9 +44,10 @@ class FakeGateway:
         if self.error:
             raise self.error
         if name == "get_deployment_status":
+            state = self.rollout.pop(0) if self.rollout else self.state
             return ToolResult(
                 is_error=False,
-                content=[{"type": "text", "text": json.dumps(self.state)}],
+                content=[{"type": "text", "text": json.dumps(state)}],
             )
         if name == "scale_deployment" and self.apply_scale:
             self.state = {**self.state, "replicas": arguments["replicas"]}
@@ -284,6 +286,51 @@ class ExecuteTests(ActionTestCase):
         action.refresh_from_db()
         self.assertEqual(action.status, "failed")
         page.assert_called_once()
+
+    def test_check_waits_for_the_rollout_to_finish(self):
+        action = self.approved({"service": "api", "replicas": 5})
+        rolling = {"replicas": 5, "ready": True, "rolled_out": False}
+        # The first read is the state before the change, for undo.
+        self.fake.rollout = [dict(self.fake.state), rolling, rolling]
+        self.fake.state = {"replicas": 5, "ready": True, "rolled_out": True}
+        with mock.patch.object(executor.time, "sleep") as sleep:
+            result = executor.execute_action(action)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(sleep.call_count, 2)
+        action.refresh_from_db()
+        self.assertTrue(action.verification["detail"]["rolled_out"])
+
+    def test_rollout_that_never_finishes_fails_without_running_again(self):
+        action = self.approved({"service": "api", "replicas": 5})
+        self.fake.state = {"replicas": 5, "ready": True, "rolled_out": False}
+        clock = iter(range(0, 10_000, 100))
+        with mock.patch.object(executor.time, "sleep"), mock.patch.object(
+            executor.time, "monotonic", side_effect=lambda: next(clock)
+        ), mock.patch.object(executor, "page_on_call") as page, self.settings(
+            ACTION_RETRY_DELAYS=[], ACTION_MAX_TRIES=3
+        ):
+            executor.run_action(str(action.pk))
+        action.refresh_from_db()
+        self.assertEqual(action.status, "failed")
+        page.assert_called_once()
+        changes = [name for name, _ in self.fake.calls if name == "scale_deployment"]
+        self.assertEqual(changes, ["scale_deployment"])
+
+    def test_failed_rollout_stops_waiting(self):
+        action = self.approved({"service": "api", "replicas": 5})
+        self.fake.state = {"replicas": 5, "rolled_out": False, "rollout_failed": True}
+        with mock.patch.object(executor.time, "sleep") as sleep:
+            result = executor.execute_action(action)
+        self.assertFalse(result["success"])
+        self.assertFalse(result["retry"])
+        sleep.assert_not_called()
+
+    def test_rollback_without_a_revision_is_not_retried(self):
+        rollback = self.make_tool("rollback_deployment", risk_tier=3)
+        loose = self.make_action({"service": "api"}, tool=rollback)
+        pinned = self.make_action({"service": "api", "revision": 3}, tool=rollback)
+        self.assertFalse(executor._retry_safe(loose))
+        self.assertTrue(executor._retry_safe(pinned))
 
     def test_undo_runs_once_and_marks_success(self):
         action = self.approved({"service": "api", "replicas": 5})

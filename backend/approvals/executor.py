@@ -34,6 +34,11 @@ class ActionFailed(Exception):
     pass
 
 
+class CheckFailed(ActionFailed):
+    """The tool ran, but the check did not show the expected result. Running
+    the same change again does not fix that, so a person is paged instead."""
+
+
 def _now():
     return timezone.now()
 
@@ -100,6 +105,12 @@ def _retry_safe(action):
     if payload.get("retry_safe") is True:
         return True
     if payload.get("retry_safe") is False:
+        return False
+    # Without a fixed revision, "the previous version" moves after the first
+    # rollback, so a second try would roll back one version too far.
+    if payload.get("tool") == "rollback_deployment" and (
+        (payload.get("arguments") or {}).get("revision") is None
+    ):
         return False
     return payload.get("tool") in RETRY_SAFE or action.action_type in RETRY_SAFE
 
@@ -186,20 +197,38 @@ def _verify(action, actor, tool):
             for key, value in (payload.get("arguments") or {}).items()
             if key in ("service", "namespace", "deployment")
         }
-        actual = _call_check(actor, state_tool, arguments)
-        if not isinstance(actual, dict):
-            return {"status": "not_checked", "detail": actual}
-        if name == "scale_deployment":
-            wanted = (payload.get("arguments") or {}).get("replicas")
-            passed = wanted is None or actual.get("replicas") == wanted
-        else:
-            passed = bool(actual.get("ready")) or (
-                actual.get("available_replicas") is not None
-                and actual.get("available_replicas") == actual.get("replicas")
-            )
+        wanted = (payload.get("arguments") or {}).get("replicas")
+        seconds = int(getattr(settings, "ACTION_VERIFY_SECONDS", 300))
+        interval = max(1, int(getattr(settings, "ACTION_VERIFY_INTERVAL_SECONDS", 10)))
+        deadline = time.monotonic() + seconds
+        while True:
+            actual = _call_check(actor, state_tool, arguments)
+            if not isinstance(actual, dict):
+                return {"status": "not_checked", "detail": actual}
+            passed, final = _deployment_check(name, actual, wanted)
+            if passed or final or time.monotonic() + interval > deadline:
+                break
+            # A rollout takes time; reading the state at once proves nothing.
+            time.sleep(interval)
         return {"status": "passed" if passed else "failed", "detail": actual}
 
     return {"status": "not_checked", "detail": "No check is configured."}
+
+
+def _deployment_check(name, actual, wanted):
+    """(passed, final) for a deployment state read after a change."""
+    if wanted is not None and actual.get("replicas") != wanted:
+        return False, name == "scale_deployment" and "rolled_out" not in actual
+    if "rolled_out" in actual:
+        if actual.get("rollout_failed"):
+            return False, True
+        return bool(actual["rolled_out"]), False
+    # A server without rollout details: the old, immediate check.
+    passed = bool(actual.get("ready")) or (
+        actual.get("available_replicas") is not None
+        and actual.get("available_replicas") == actual.get("replicas")
+    )
+    return passed, True
 
 
 def _before_state(action, actor, tool):
@@ -314,7 +343,9 @@ def execute_action(action, actor=None) -> dict:
             raise ActionFailed("The tool reported an error.")
         verification = _verify(action, user, tool)
         if verification.get("status") == "failed":
-            raise ActionFailed("The check did not show the expected result.")
+            raise CheckFailed("The check did not show the expected result.")
+    except CheckFailed as exc:
+        return _fail(action, str(exc))
     except NeedsSignIn as exc:
         return _fail(action, str(exc))
     except (NotAllowed, PolicyUnavailable) as exc:
@@ -510,7 +541,7 @@ def _undo_failed(action, message):
 
 def page_on_call(action, reason):
     """Send a paging message. F2 is open, so the destination is a setting."""
-    summary = f"AgentOPSYN action {action.pk} ({action.action_type})"
+    summary = f"RunWISE action {action.pk} ({action.action_type})"
     body = {
         "action_id": str(action.pk),
         "org_id": str(action.org_id),

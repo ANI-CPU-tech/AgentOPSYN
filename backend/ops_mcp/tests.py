@@ -80,6 +80,25 @@ class KubernetesTests(SimpleTestCase):
             "GET", "/apis/apps/v1/namespaces/prod/deployments/api"
         )
 
+    def test_rollout_is_done_only_when_every_pod_is_new(self):
+        done = self.deployment()
+        done["metadata"]["generation"] = 5
+        done["status"].update(observedGeneration=5, replicas=3)
+        self.assertTrue(actions._status_from(done)["rolled_out"])
+        for change in (
+            {"observedGeneration": 4},  # The controller has not seen the change.
+            {"updatedReplicas": 1},  # Old pods still run.
+            {"replicas": 4},  # An old pod is still stopping.
+            {"availableReplicas": 2},
+        ):
+            state = self.deployment()
+            state["metadata"]["generation"] = 5
+            state["status"].update({"observedGeneration": 5, "replicas": 3, **change})
+            self.assertFalse(actions._status_from(state)["rolled_out"], change)
+        stuck = self.deployment()
+        stuck["status"]["conditions"][1]["reason"] = "ProgressDeadlineExceeded"
+        self.assertTrue(actions._status_from(stuck)["rollout_failed"])
+
     def test_restart_uses_a_merge_patch(self):
         with mock.patch.dict(
             os.environ,

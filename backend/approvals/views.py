@@ -71,9 +71,9 @@ def _recheck_for_approval(user, action):
             {"detail": "The tool is no longer available."},
             status=status.HTTP_409_CONFLICT,
         )
-    if not tool.allowed or tool.status != "reviewed":
+    if not service.offerable(tool):
         return None, Response(
-            {"detail": "An admin has not allowed this tool."},
+            {"detail": "This tool is turned off or must be reviewed by an admin."},
             status=status.HTTP_409_CONFLICT,
         )
     payload = action.payload or {}
@@ -170,9 +170,9 @@ class ActionDetailView(APIView):
                     {"detail": "The tool is no longer available."},
                     status=status.HTTP_409_CONFLICT,
                 )
-            if not tool.allowed or tool.status != "reviewed":
+            if not service.offerable(tool):
                 return Response(
-                    {"detail": "An admin has not allowed this tool."},
+                    {"detail": "This tool is turned off or must be reviewed by an admin."},
                     status=status.HTTP_409_CONFLICT,
                 )
             if (action.payload or {}).get("fingerprint") != tool.fingerprint:

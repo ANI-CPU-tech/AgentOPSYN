@@ -121,7 +121,29 @@ def _status_from(deployment: dict) -> dict:
             .get("deployment.kubernetes.io/revision", "0")
         ),
         "images": [c.get("image", "") for c in containers],
+        # The same test as `kubectl rollout status`: the controller has seen the
+        # latest change, and every pod is new and available.
+        "rolled_out": _rolled_out(deployment),
+        "rollout_failed": any(
+            c.get("type") == "Progressing"
+            and c.get("reason") == "ProgressDeadlineExceeded"
+            for c in status.get("conditions") or []
+        ),
     }
+
+
+def _rolled_out(deployment: dict) -> bool:
+    metadata = deployment.get("metadata") or {}
+    spec = deployment.get("spec") or {}
+    status = deployment.get("status") or {}
+    wanted = spec.get("replicas", 1)
+    # Kubernetes leaves out fields whose value is 0.
+    return (
+        status.get("observedGeneration", 0) >= metadata.get("generation", 0)
+        and status.get("updatedReplicas", 0) == wanted
+        and status.get("replicas", 0) == wanted
+        and status.get("availableReplicas", 0) == wanted
+    )
 
 
 def get_deployment_status(service: str, namespace: str = "default") -> dict:
