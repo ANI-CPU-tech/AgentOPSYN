@@ -188,6 +188,26 @@ class AlertIntakeTests(TestCase):
         run = AgentRun.objects.get()
         self.assertEqual((run.org, run.trigger, run.user), (self.org, "alert", None))
 
+    def test_test_alert_button_starts_one_investigation(self):
+        # 4.5: before, there was no way to check the alert path from settings.
+        admin = APIClient()
+        admin.force_authenticate(self.admin)
+        url = f"/api/webhook-endpoints/{self.endpoint.pk}/test/"
+        reply = admin.post(url)
+        self.assertEqual(reply.status_code, 200, reply.data)
+        run = AgentRun.objects.get()
+        self.assertEqual(reply.data["run_id"], str(run.pk))
+        self.assertEqual(run.trigger, "alert")
+        McpServer.objects.update(alert_user=None)
+        reply = admin.post(url)
+        self.assertIsNone(reply.data["run_id"])
+        self.assertIn("alert account", reply.data["detail"])
+        engineer = User.objects.create_user(
+            email="e@one.test", password="a-Long-pass-918", org=self.org, role="engineer"
+        )
+        admin.force_authenticate(engineer)
+        self.assertEqual(admin.post(url).status_code, 403)
+
     def test_wrong_signature_does_not(self):
         self.assertEqual(self.send("wrong-secret-value").status_code, 401)
         self.assertFalse(AgentRun.objects.exists())

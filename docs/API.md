@@ -83,6 +83,7 @@ and role checks.
 | GET/POST | `auth/teams/` | GET everyone, POST admin | Duplicate repository is 400 |
 | POST | `auth/users/<id>/team/` | Self, or admin for anyone | `{team_id}`; empty leaves the team |
 | POST | `auth/logout/` | Logged in | Also ends the access token at once (S15) |
+| POST | `webhook-endpoints/<id>/test/` | Admin | Datadog only: sends a sample alert through the real intake; `{detail, run_id}` (`run_id` null with the reason when no investigation started) |
 | GET | `auth/users/` | Admin | Company members with role, team, active, last sign-in |
 | PATCH | `auth/users/<id>/` | Admin | `{role}`; the last active admin cannot be demoted (400) |
 | DELETE | `auth/users/<id>/` | Admin | Deactivates the person (history kept), revokes their API keys, ends every sign-in |

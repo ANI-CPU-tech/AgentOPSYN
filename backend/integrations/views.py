@@ -1,9 +1,11 @@
 import json
 import re
 import secrets
+import uuid
 
 from django.core.cache import cache
 from django.conf import settings
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -13,6 +15,8 @@ from rest_framework.views import APIView
 from accounts.models import User
 from accounts.permissions import IsAdmin
 from agent import alerts, llm, runner
+from agent.models import AgentRun
+from gateway.models import McpServer
 from .adapters import get_adapter
 from .crypto import decrypt_credential, encrypt_credential
 from .models import Event, SlackUser, WebhookEndpoint
@@ -347,6 +351,47 @@ class WebhookEndpointDetailView(APIView):
         if not deleted:
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class TestAlertView(APIView):
+    """4.5: send a sample Datadog alert through the same path as a real one."""
+
+    permission_classes = [IsAdmin]
+
+    def post(self, request, pk):
+        endpoint = WebhookEndpoint.objects.filter(
+            pk=pk, org=request.user.org, source="datadog", is_active=True
+        ).first()
+        if endpoint is None:
+            return Response(
+                {"detail": "Add a Datadog address first."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        now = timezone.now()
+        payload = {
+            "id": f"runwise-test-{uuid.uuid4().hex[:12]}",
+            "title": "[Test] RunWISE test alert",
+            "body": "This is a test alert sent from RunWISE settings. Nothing is broken.",
+            "alert_transition": "Triggered",
+            "last_updated": str(int(now.timestamp() * 1000)),
+        }
+        reply = _ingest("datadog", payload, {}, endpoint.org, signed=True)
+        run = AgentRun.objects.filter(
+            org=endpoint.org, event_id=reply.data.get("event_id")
+        ).first()
+        if run:
+            return Response(
+                {"detail": "Test alert received. An investigation started.", "run_id": str(run.pk)}
+            )
+        if not McpServer.objects.filter(
+            org=endpoint.org, is_enabled=True, alert_user__isnull=False
+        ).exists():
+            reason = "no connector has an alert account. Choose one on the Connectors page."
+        else:
+            reason = "too many alerts in the last hour."
+        return Response(
+            {"detail": f"Test alert received and saved, but no investigation started: {reason}", "run_id": None}
+        )
 
 
 class EventListView(APIView):

@@ -306,21 +306,21 @@
     "semantic_hash": ""
   },
   "backend/integrations/tests.py": {
-    "mtime": 1797487920.6757765,
-    "seen": 1797487940.5099292,
-    "ast_hash": "2ef16ada585285162db4e60d0114b08f",
+    "mtime": 1797490876.610654,
+    "seen": 1797490911.377765,
+    "ast_hash": "ecbf4de930016d6f272e2a68dfa5201f",
     "semantic_hash": ""
   },
   "backend/integrations/urls.py": {
-    "mtime": 1796741746.8107045,
-    "seen": 1796741751.675395,
-    "ast_hash": "db1905f1ce8f5d308c7f6e91fe01c000",
+    "mtime": 1797490803.578921,
+    "seen": 1797490911.3777664,
+    "ast_hash": "28ed9db48060ca776624cdbb042128ff",
     "semantic_hash": ""
   },
   "backend/integrations/views.py": {
-    "mtime": 1797487875.932629,
-    "seen": 1797487940.5099502,
-    "ast_hash": "18cc4838bc7222a373c144d776135c93",
+    "mtime": 1797490876.6093042,
+    "seen": 1797490911.377767,
+    "ast_hash": "f4623b1f8f161757337b8519876ce003",
     "semantic_hash": ""
   },
   "backend/knowledge/__init__.py": {
@@ -594,9 +594,9 @@
     "semantic_hash": ""
   },
   "docs/API.md": {
-    "mtime": 1797490769.1662586,
-    "seen": 1797490771.9784348,
-    "ast_hash": "d463284d8399c92e24ca563cfc585886",
+    "mtime": 1797490908.8625443,
+    "seen": 1797490911.3800128,
+    "ast_hash": "c7a63ee2b2bdd35490f23377c364851a",
     "semantic_hash": ""
   },
   "docs/ARCHITECTURE.md": {
@@ -972,9 +972,9 @@
     "semantic_hash": ""
   },
   "PROGRESS.md": {
-    "mtime": 1797490769.1654356,
-    "seen": 1797490771.9783816,
-    "ast_hash": "6434a742e3ac2cbe2980e6474c1694a4",
+    "mtime": 1797490908.862306,
+    "seen": 1797490911.3799577,
+    "ast_hash": "7722f24782a762c9a731340deb279eea",
     "semantic_hash": ""
   },
   ".github/workflows/deploy.yml": {
@@ -1308,9 +1308,9 @@
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/settings/webhooks/page.tsx": {
-    "mtime": 1797170411.3316998,
-    "seen": 1797171045.8098662,
-    "ast_hash": "4274e5bc430c8e2a613a370381db43ae",
+    "mtime": 1797490876.6196434,
+    "seen": 1797490911.3791485,
+    "ast_hash": "330b1147e4202361ba819515cd51060b",
     "semantic_hash": ""
   },
   "frontend/src/app/(auth)/layout.tsx": {
