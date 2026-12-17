@@ -83,6 +83,12 @@ and role checks.
 | GET/POST | `auth/teams/` | GET everyone, POST admin | Duplicate repository is 400 |
 | POST | `auth/users/<id>/team/` | Self, or admin for anyone | `{team_id}`; empty leaves the team |
 | POST | `auth/logout/` | Logged in | Also ends the access token at once (S15) |
+| GET | `auth/users/` | Admin | Company members with role, team, active, last sign-in |
+| PATCH | `auth/users/<id>/` | Admin | `{role}`; the last active admin cannot be demoted (400) |
+| DELETE | `auth/users/<id>/` | Admin | Deactivates the person (history kept), revokes their API keys, ends every sign-in |
+| POST | `auth/users/<id>/reset-link/` | Admin | One-time link to `/reset`, valid `PASSWORD_RESET_TIMEOUT` seconds |
+| POST | `auth/password/` | Logged in | `{current_password, new_password}`; ends other sign-ins, returns a fresh `access` |
+| POST | `auth/password/reset/` | Public | `{uid, token, new_password}` from the reset link; 204 |
 
 Changed fields: run `waiting`, `elapsed_seconds`; action `page_result`, `warnings`;
 MCP tool `differs_at`, `differs_for`; server `tool_count.needs_admin`.

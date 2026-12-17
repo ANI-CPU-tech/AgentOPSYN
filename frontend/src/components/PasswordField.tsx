@@ -10,18 +10,20 @@ export default function PasswordField({
   onChange,
   autoComplete,
   hint,
+  label = 'Password',
 }: {
   value: string;
   onChange: (value: string) => void;
   autoComplete: 'current-password' | 'new-password';
   hint?: string;
+  label?: string;
 }) {
   const [shown, setShown] = useState(false);
   const id = useId();
   return (
     <div className="space-y-1.5">
       <label htmlFor={`${id}-input`} className={labelClass}>
-        Password
+        {label}
       </label>
       <div className="relative">
         <input

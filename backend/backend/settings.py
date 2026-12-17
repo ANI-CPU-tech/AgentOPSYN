@@ -290,6 +290,9 @@ CELERY_TASK_ROUTES = {"agent.tasks.run_agent": {"queue": "agent"}}
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
 
+# 4.1: an admin's reset link works once, for this many seconds.
+PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", 60 * 60 * 24))
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",

@@ -102,6 +102,17 @@ export async function startSession(endpoint: string, body: unknown): Promise<voi
   accessToken = (await readReply<{ access: string }>(response)).access;
 }
 
+/** For requests that need no session, such as a password reset link. */
+export async function publicPost(endpoint: string, body: unknown): Promise<void> {
+  const response = await send(endpoint, { method: 'POST', body: JSON.stringify(body) });
+  if (!response.ok) await readReply(response);
+}
+
+/** 4.1: other devices sign out; this tab keeps a fresh session. */
+export async function changePassword(body: { current_password: string; new_password: string }): Promise<void> {
+  accessToken = (await api<{ access: string }>('/auth/password/', 'POST', body)).access;
+}
+
 export async function logout(): Promise<void> {
   const response = await send('/auth/logout/', { method: 'POST' });
   if (!response.ok) throw new ApiError('Could not sign out. Try again.', response.status);

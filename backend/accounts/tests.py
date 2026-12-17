@@ -238,3 +238,81 @@ class TeamTests(TestCase):
         self.assertEqual(moved.status_code, 200)
         bad = viewer.post(f"/api/auth/users/{self.viewer.id}/team/", {"team_id": "abc"})
         self.assertEqual(bad.status_code, 400)
+
+
+class MemberTests(TestCase):
+    """4.1: members, roles, removal, password change and reset links."""
+
+    def setUp(self):
+        cache.clear()
+        self.org = Organization.objects.create(name="One", slug="one")
+        self.admin = User.objects.create_user("a@one.test", PASSWORD, org=self.org, role="admin")
+        self.eng = User.objects.create_user("e@one.test", PASSWORD, org=self.org, role="engineer")
+        other = Organization.objects.create(name="Two", slug="two")
+        self.stranger = User.objects.create_user("x@two.test", PASSWORD, org=other, role="admin")
+
+    def client_for(self, user):
+        client = APIClient()
+        client.force_authenticate(user)
+        return client
+
+    def bearer(self, email):
+        access = APIClient().post(
+            "/api/auth/login/", {"email": email, "password": PASSWORD}, format="json"
+        ).data["access"]
+        return {"HTTP_AUTHORIZATION": f"Bearer {access}", **HEADER}
+
+    def test_admin_lists_only_their_company(self):
+        emails = {m["email"] for m in self.client_for(self.admin).get("/api/auth/users/").data}
+        self.assertEqual(emails, {"a@one.test", "e@one.test"})
+        self.assertEqual(self.client_for(self.eng).get("/api/auth/users/").status_code, 403)
+
+    def test_last_admin_is_protected(self):
+        admin = self.client_for(self.admin)
+        url = f"/api/auth/users/{self.admin.pk}/"
+        self.assertEqual(admin.patch(url, {"role": "viewer"}, format="json").status_code, 400)
+        self.assertEqual(admin.delete(url).status_code, 400)
+        self.assertEqual(admin.patch(f"/api/auth/users/{self.eng.pk}/", {"role": "admin"}, format="json").status_code, 200)
+        self.assertEqual(admin.patch(url, {"role": "viewer"}, format="json").status_code, 200)
+
+    def test_other_company_cannot_be_changed(self):
+        admin = self.client_for(self.admin)
+        self.assertEqual(admin.delete(f"/api/auth/users/{self.stranger.pk}/").status_code, 404)
+        self.assertEqual(admin.post(f"/api/auth/users/{self.stranger.pk}/reset-link/").status_code, 404)
+
+    def test_removal_ends_sessions_and_keys_at_once(self):
+        from .models import APIKey
+
+        bearer = self.bearer("e@one.test")
+        APIKey.objects.create(label="k", key_hash="h1", user=self.eng, org=self.org)
+        client = APIClient()
+        self.assertEqual(client.get("/api/auth/me/", **bearer).status_code, 200)
+        self.assertEqual(self.client_for(self.admin).delete(f"/api/auth/users/{self.eng.pk}/").status_code, 204)
+        self.assertEqual(client.get("/api/auth/me/", **bearer).status_code, 401)
+        self.assertFalse(APIKey.objects.filter(user=self.eng, revoked_at__isnull=True).exists())
+        self.assertTrue(User.objects.filter(pk=self.eng.pk).exists())  # History kept.
+
+    def test_change_password_signs_out_other_devices(self):
+        old = self.bearer("e@one.test")
+        client = APIClient()
+        wrong = client.post("/api/auth/password/", {"current_password": "nope", "new_password": "N3w-long-pass-77"}, format="json", **old)
+        self.assertEqual(wrong.status_code, 400)
+        weak = client.post("/api/auth/password/", {"current_password": PASSWORD, "new_password": "123"}, format="json", **old)
+        self.assertEqual(weak.status_code, 400)
+        # The old token's issue second must be before the cut-off.
+        import time
+        time.sleep(1.1)
+        ok = client.post("/api/auth/password/", {"current_password": PASSWORD, "new_password": "N3w-long-pass-77"}, format="json", **old)
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(client.get("/api/auth/me/", **old).status_code, 401)
+        fresh = {"HTTP_AUTHORIZATION": f"Bearer {ok.data['access']}", **HEADER}
+        self.assertEqual(client.get("/api/auth/me/", **fresh).status_code, 200)
+
+    def test_reset_link_works_once(self):
+        link = self.client_for(self.admin).post(f"/api/auth/users/{self.eng.pk}/reset-link/").data["link"]
+        query = dict(part.split("=", 1) for part in link.split("?", 1)[1].split("&"))
+        body = {**query, "new_password": "R3set-long-pass-55"}
+        self.assertEqual(APIClient().post("/api/auth/password/reset/", body, format="json").status_code, 204)
+        self.assertEqual(APIClient().post("/api/auth/password/reset/", body, format="json").status_code, 400)
+        self.eng.refresh_from_db()
+        self.assertTrue(self.eng.check_password("R3set-long-pass-55"))

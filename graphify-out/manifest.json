@@ -42,21 +42,21 @@
     "semantic_hash": ""
   },
   "backend/accounts/tests.py": {
-    "mtime": 1797486015.0430095,
-    "seen": 1797486585.3269534,
-    "ast_hash": "cae09be68ce9b2d96cb462637b871b7a",
+    "mtime": 1797490663.2717047,
+    "seen": 1797490771.974272,
+    "ast_hash": "cae348e0d219c5e9a5dc4fae443c66cc",
     "semantic_hash": ""
   },
   "backend/accounts/urls.py": {
-    "mtime": 1796235329.7232513,
-    "seen": 1796238364.5666099,
-    "ast_hash": "d0fd014543ab5a84a2b331e0faa7ec8e",
+    "mtime": 1797490618.7278197,
+    "seen": 1797490771.9742727,
+    "ast_hash": "67b25aafb6ed9a7802f7451f6c9150c0",
     "semantic_hash": ""
   },
   "backend/accounts/views.py": {
-    "mtime": 1797486006.5026827,
-    "seen": 1797486585.3270047,
-    "ast_hash": "b6480f3f315442af767ecec06caf0a64",
+    "mtime": 1797490624.768846,
+    "seen": 1797490771.9742737,
+    "ast_hash": "f9963308283c88a150852c14314ac629",
     "semantic_hash": ""
   },
   "backend/agent/__init__.py": {
@@ -192,9 +192,9 @@
     "semantic_hash": ""
   },
   "backend/backend/settings.py": {
-    "mtime": 1797488027.2531953,
-    "seen": 1797488246.8731077,
-    "ast_hash": "5ff30867be57ae566e8fc88c5eb70577",
+    "mtime": 1797490624.7690513,
+    "seen": 1797490771.9751585,
+    "ast_hash": "20f2859f754de0e012ef0a5ccb9fb003",
     "semantic_hash": ""
   },
   "backend/backend/urls.py": {
@@ -522,9 +522,9 @@
     "semantic_hash": ""
   },
   "frontend/src/utils/api.ts": {
-    "mtime": 1797170423.7160618,
-    "seen": 1797171045.8099127,
-    "ast_hash": "b5b040e43d21360471280475ae3d7fdd",
+    "mtime": 1797490739.9819257,
+    "seen": 1797490771.9781532,
+    "ast_hash": "39eddee9290b38af50a8ba66e5e1997c",
     "semantic_hash": ""
   },
   "frontend/tsconfig.json": {
@@ -594,9 +594,9 @@
     "semantic_hash": ""
   },
   "docs/API.md": {
-    "mtime": 1796797027.2834628,
-    "seen": 1796797045.1368287,
-    "ast_hash": "0756bc2f496307672fcd60519216b4e1",
+    "mtime": 1797490769.1662586,
+    "seen": 1797490771.9784348,
+    "ast_hash": "d463284d8399c92e24ca563cfc585886",
     "semantic_hash": ""
   },
   "docs/ARCHITECTURE.md": {
@@ -972,9 +972,9 @@
     "semantic_hash": ""
   },
   "PROGRESS.md": {
-    "mtime": 1797488244.4260955,
-    "seen": 1797488246.8763344,
-    "ast_hash": "a1a437005bf30aeb0c1366a557591310",
+    "mtime": 1797490769.1654356,
+    "seen": 1797490771.9783816,
+    "ast_hash": "6434a742e3ac2cbe2980e6474c1694a4",
     "semantic_hash": ""
   },
   ".github/workflows/deploy.yml": {
@@ -1290,9 +1290,9 @@
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/settings/layout.tsx": {
-    "mtime": 1797170290.6392868,
-    "seen": 1797171045.809864,
-    "ast_hash": "468e799f69cd43b868705f3c5c24eae8",
+    "mtime": 1797490739.9821587,
+    "seen": 1797490771.9775715,
+    "ast_hash": "0bc214cd77613b42c4004bc8972f3964",
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/settings/page.tsx": {
@@ -1344,9 +1344,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/PasswordField.tsx": {
-    "mtime": 1797170773.9022477,
-    "seen": 1797171045.8098974,
-    "ast_hash": "2fb3c649c1ded4bdf508ec1f36a67bb3",
+    "mtime": 1797490704.643993,
+    "seen": 1797490771.9778316,
+    "ast_hash": "0b1b2495a966860ce612c9f31da0b4db",
     "semantic_hash": ""
   },
   "frontend/src/components/Scene.tsx": {
@@ -1434,15 +1434,33 @@
     "semantic_hash": ""
   },
   "backend/accounts/authentication.py": {
-    "mtime": 1797485959.3858795,
-    "seen": 1797486585.3266468,
-    "ast_hash": "3fa2a1a3c2a852caf322cd4fc83d6fbe",
+    "mtime": 1797490598.6794348,
+    "seen": 1797490771.9741366,
+    "ast_hash": "a249f18bf9fa0c2d0495c01fda9d5317",
     "semantic_hash": ""
   },
   "backend/backend/middleware.py": {
     "mtime": 1797487955.865406,
     "seen": 1797488246.873086,
     "ast_hash": "44313e0e12c9fc3ad01830270b517b94",
+    "semantic_hash": ""
+  },
+  "frontend/src/app/(app)/settings/account/page.tsx": {
+    "mtime": 1797490752.0001776,
+    "seen": 1797490771.9775424,
+    "ast_hash": "5ae3e994730b08b1fbd7ec6ec9fb155f",
+    "semantic_hash": ""
+  },
+  "frontend/src/app/(app)/settings/members/page.tsx": {
+    "mtime": 1797490732.3063617,
+    "seen": 1797490771.977573,
+    "ast_hash": "157e18214376abb89783da6ec90a5dfd",
+    "semantic_hash": ""
+  },
+  "frontend/src/app/(auth)/reset/page.tsx": {
+    "mtime": 1797490752.0003812,
+    "seen": 1797490771.9777243,
+    "ast_hash": "765df402b9e40020ec4b76f5eb13ea51",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

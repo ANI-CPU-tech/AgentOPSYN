@@ -3,9 +3,14 @@ import uuid
 
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -25,7 +30,7 @@ from .serializers import (
     InviteSerializer,
     TeamSerializer,
 )
-from .authentication import end_access_token
+from .authentication import end_access_token, end_user_sessions
 from .permissions import IsAdmin
 
 
@@ -312,3 +317,133 @@ class AssignUserTeamView(APIView):
 
         user_to_update.save(update_fields=["team"])
         return Response(UserSerializer(user_to_update).data, status=status.HTTP_200_OK)
+
+
+# 4.1: members, roles, removal, passwords.
+
+
+class MemberSerializer(serializers.ModelSerializer):
+    team_id = serializers.UUIDField(source="team.id", read_only=True, default=None)
+
+    class Meta:
+        model = User
+        fields = ["id", "email", "role", "team_id", "is_active", "created_at", "last_login_at"]
+        read_only_fields = fields
+
+
+def _admins_left(org, without):
+    return User.objects.filter(org=org, role="admin", is_active=True).exclude(pk=without.pk).count()
+
+
+LAST_ADMIN = "Your company needs at least one admin. Make someone else an admin first."
+
+
+class MemberListView(APIView):
+    permission_classes = [IsAdmin]
+
+    def get(self, request):
+        people = User.objects.filter(org=request.user.org).select_related("team").order_by("-is_active", "email")
+        return Response(MemberSerializer(people[:500], many=True).data)
+
+
+class MemberDetailView(APIView):
+    permission_classes = [IsAdmin]
+
+    def _person(self, request, pk):
+        return User.objects.select_for_update().filter(pk=pk, org=request.user.org, is_active=True).first()
+
+    def patch(self, request, pk):
+        role = request.data.get("role")
+        if role not in dict(User.ROLE_CHOICES):
+            return Response({"detail": "Role must be admin, engineer or viewer."}, status=400)
+        with transaction.atomic():
+            person = self._person(request, pk)
+            if person is None:
+                return Response(status=status.HTTP_404_NOT_FOUND)
+            if person.role == "admin" and role != "admin" and not _admins_left(person.org, person):
+                return Response({"detail": LAST_ADMIN}, status=400)
+            person.role = role
+            person.save(update_fields=["role"])
+        return Response(MemberSerializer(person).data)
+
+    def delete(self, request, pk):
+        # Removing keeps the person's history; they can no longer sign in.
+        with transaction.atomic():
+            person = self._person(request, pk)
+            if person is None:
+                return Response(status=status.HTTP_404_NOT_FOUND)
+            if person.role == "admin" and not _admins_left(person.org, person):
+                return Response({"detail": LAST_ADMIN}, status=400)
+            person.is_active = False
+            person.save(update_fields=["is_active"])
+            APIKey.objects.filter(user=person, revoked_at__isnull=True).update(revoked_at=timezone.now())
+            end_user_sessions(person)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _check_password(user, password):
+    try:
+        validate_password(password or "", user)
+    except DjangoValidationError as e:
+        return " ".join(e.messages)
+    return None
+
+
+class ChangePasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
+
+    def post(self, request):
+        user = request.user
+        if not user.check_password(request.data.get("current_password") or ""):
+            return Response({"detail": "Your current password is wrong."}, status=400)
+        new = request.data.get("new_password")
+        problem = _check_password(user, new)
+        if problem:
+            return Response({"detail": problem}, status=400)
+        user.set_password(new)
+        user.save(update_fields=["password"])
+        # Other devices sign out; this one gets a fresh session.
+        end_user_sessions(user)
+        return _session_response(user)
+
+
+class ResetLinkView(APIView):
+    permission_classes = [IsAdmin]
+
+    def post(self, request, pk):
+        person = User.objects.filter(pk=pk, org=request.user.org, is_active=True).first()
+        if person is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        uid = urlsafe_base64_encode(force_bytes(person.pk))
+        token = default_token_generator.make_token(person)
+        hours = settings.PASSWORD_RESET_TIMEOUT // 3600
+        return Response({
+            "link": f"{settings.FRONTEND_URL}/reset?uid={uid}&token={token}",
+            "detail": f"Works once, for {hours} hours. Send it to {person.email} privately.",
+        })
+
+
+class ResetPasswordView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"
+
+    def post(self, request):
+        try:
+            pk = force_str(urlsafe_base64_decode(request.data.get("uid") or ""))
+            person = User.objects.get(pk=pk, is_active=True)
+        except (ValueError, TypeError, DjangoValidationError, User.DoesNotExist):
+            person = None
+        if person is None or not default_token_generator.check_token(person, request.data.get("token") or ""):
+            return Response({"detail": "This reset link is used, expired or wrong. Ask an admin for a new one."}, status=400)
+        new = request.data.get("new_password")
+        problem = _check_password(person, new)
+        if problem:
+            return Response({"detail": problem}, status=400)
+        person.set_password(new)  # Changes the hash, so the link stops working.
+        person.save(update_fields=["password"])
+        end_user_sessions(person)
+        return Response(status=status.HTTP_204_NO_CONTENT)
