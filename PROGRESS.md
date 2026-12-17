@@ -96,6 +96,15 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 6.6 | Dead code | fixed: removed after checking callers (see KNOWN_ISSUES S20) | full suite 354 OK | unit |
 | 7 | End-to-end test with real services | done (automated part): `scripts/e2e.sh test` starts a separate Compose project `runwise-e2e` (own Postgres+pgvector, Redis, OPA, web, worker, agent, scheduler, website on ports 18000/13000) with `e2e/standins.py` replacing only the AI model (OpenAI-shaped), the search model (hashed words) and the tool server (MCP: get_me, get_deployment_status, scale_deployment, create_ticket). All 12 scenarios pass in Chromium in 2.2 min. It found two website bugs, now fixed: a suggested change kept its first status, so a decision by someone else or by Stop never showed; and after Stop the chat stopped checking before the run had ended, so it kept saying "Needs a decision". Manual run with real Groq + real bge-m3 + `benchmark_search` not done (needs the owner's key and time) | `e2e/tests/scenarios.spec.ts` (12) | live, stand-ins for AI, search model and tool server |
 
+### Needs the owner
+
+1. **GitHub, Atlassian, Notion:** on Connectors > Browse, add each one. Where it asks for an OAuth app, create one at the provider with the redirect address shown there (`BACKEND_URL/api/mcp/oauth/callback/`), then paste the client ID and secret. Sign in, press Load tools, and allow tools (Atlassian may need a site admin to approve the app; Notion asks which pages to share).
+2. **Slack:** create a Slack app. In Settings > Alerts and Slack, paste its signing secret to get the address. Use that address for the slash command and for Event Subscriptions (`app_mention`, `message.im`). Give the app the `chat:write` and `commands` scopes, put the bot token in `SLACK_BOT_TOKEN`, and link people in Slack accounts.
+3. **Kubernetes:** set `OPS_ALLOWED_NAMESPACES` and `OPS_ALLOWED_DEPLOYMENTS` and give it a service account. Start it with `--profile ops`, then add `http://ops-mcp:8000/mcp` as a connector.
+4. **Server:** you need a domain and HTTPS. Set `FRONTEND_URL`, `BACKEND_URL` and `PUBLIC_API_URL` to the https addresses, plus `GROQ_API_KEY` and, if you want, `PAGING_WEBHOOK_URL`. Then run `docker compose --env-file backend/.env -f docker-compose.prod.yml up -d --build` behind your HTTPS proxy. This is 6.5, not run yet.
+5. **Manual real run (Phase 7):** with a real Groq key and bge-m3, ask the 12 scenario questions by hand and run `docker compose exec web python manage.py benchmark_search`.
+6. **S19:** decide what happens to the stored `Integration` rows and tokens. Nothing was deleted.
+
 ### Continue from here (2026-12-17, end of session 1)
 
 Phases 0, 1 and 2 are committed (session 2 finished Phase 2).
