@@ -178,6 +178,16 @@ class AccountTests(TestCase):
             self.api.post("/api/auth/token/refresh/", **HEADER).status_code, 401
         )
 
+    def test_logout_ends_the_access_token_at_once(self):
+        # 4.8 (S15): before, the access token worked for 15 more minutes.
+        self.register()
+        access = self.login().data["access"]
+        bearer = {"HTTP_AUTHORIZATION": f"Bearer {access}", **HEADER}
+        client = APIClient()
+        self.assertEqual(client.get("/api/auth/me/", **bearer).status_code, 200)
+        self.assertEqual(client.post("/api/auth/logout/", **bearer).status_code, 204)
+        self.assertEqual(client.get("/api/auth/me/", **bearer).status_code, 401)
+
     def test_deleted_or_inactive_user_cannot_refresh(self):
         self.register()
         User.objects.update(is_active=False)
@@ -189,3 +199,42 @@ class AccountTests(TestCase):
         codes = [self.login("x@one.test", "bad").status_code for _ in range(11)]
         self.assertEqual(codes[:10], [401] * 10)
         self.assertEqual(codes[10], 429)
+
+
+class TeamTests(TestCase):
+    def setUp(self):
+        from accounts.models import Organization
+
+        self.org = Organization.objects.create(name="T", slug="teams-t")
+        self.admin = User.objects.create_user(email="ad@t.test", password=PASSWORD, org=self.org, role="admin")
+        self.viewer = User.objects.create_user(email="vi@t.test", password=PASSWORD, org=self.org, role="viewer")
+
+    def client_for(self, user):
+        client = APIClient()
+        client.force_authenticate(user)
+        return client
+
+    def test_duplicate_team_is_a_clear_400(self):
+        # 4.2: before, the second one was a 500.
+        body = {"name": "Web", "repo_full_name": "acme/web"}
+        self.assertEqual(self.client_for(self.admin).post("/api/auth/teams/", body).status_code, 201)
+        reply = self.client_for(self.admin).post("/api/auth/teams/", body)
+        self.assertEqual(reply.status_code, 400)
+        self.assertIn("already exists", reply.data["detail"])
+
+    def test_members_pick_their_own_team_only(self):
+        # B18: any member picks their own team; only admins create or move others.
+        team = self.client_for(self.admin).post(
+            "/api/auth/teams/", {"name": "Web", "repo_full_name": "acme/web"}
+        ).data
+        viewer = self.client_for(self.viewer)
+        self.assertEqual(len(viewer.get("/api/auth/teams/").data), 1)
+        self.assertEqual(viewer.post("/api/auth/teams/", {"name": "X", "repo_full_name": "a/x"}).status_code, 403)
+        mine = viewer.post(f"/api/auth/users/{self.viewer.id}/team/", {"team_id": team["id"]})
+        self.assertEqual(mine.status_code, 200)
+        other = viewer.post(f"/api/auth/users/{self.admin.id}/team/", {"team_id": team["id"]})
+        self.assertEqual(other.status_code, 403)
+        moved = self.client_for(self.admin).post(f"/api/auth/users/{self.viewer.id}/team/", {"team_id": ""})
+        self.assertEqual(moved.status_code, 200)
+        bad = viewer.post(f"/api/auth/users/{self.viewer.id}/team/", {"team_id": "abc"})
+        self.assertEqual(bad.status_code, 400)

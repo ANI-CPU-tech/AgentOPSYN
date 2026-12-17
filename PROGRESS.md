@@ -74,13 +74,13 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 3.7 | Slack/VS Code wrong message on permission | fixed: Slack says "Allow GitHub: get_me on the website" with a link and sends the answer later; VS Code shows the same and keeps waiting | `SlackReplyTaskTests.test_permission_is_asked_for_then_the_answer_is_sent`; VS Code: `node --check` only | unit; VS Code not run |
 | 3.8 | Every call downloads the tool list | not fixed (C item, deferred to keep context for [R] items) | | |
 | 4.1 | Manage people, passwords, reset | open | | |
-| 4.2 | Teams: duplicate 500; members cannot choose | open | | |
-| 4.3 | VS Code sources, cancelled runs, changes | open | | |
+| 4.2 | Duplicate team is a 500; members cannot pick a team | fixed: clear 400; B18: everyone lists teams and picks their own (Settings > Team), only admins create teams or move others; bad team id is a 400 | `accounts.tests.TeamTests` (2) | unit (website: tsc only) |
+| 4.3 | VS Code reads the wrong sources field | fixed in Phase 3: `run.sources`, stopped runs, suggested changes with a website link | `node --check` only | not run in VS Code |
 | 4.4 | Slack: 403/429, help text, channel messages, privacy | open | | |
 | 4.5 | Alerts text, Datadog payload, test alert | open | | |
-| 4.6 | Knowledge: duplicates, viewers, documents page | open | | |
-| 4.7 | Bad input returns 500 | open | | |
-| 4.8 | Logout keeps the token working | open | | |
+| 4.6 | Edited document kept twice; viewers add knowledge | fixed: one document per name (re-save replaces); engineers and admins only; `GET /api/knowledge/documents/` (with `searchable`), `DELETE /api/knowledge/documents/<id>/`. Documents page on the website still to build | `knowledge.tests.DocumentTests` (2) | unit |
+| 4.7 | Bad input returns 500 | fixed for search (`top_k`), runbook create/edit/search, documents | `DocumentTests.test_bad_input_is_a_400_not_a_500` | unit |
+| 4.8 | Token works after logout (S15) | fixed: logout ends the access token at once (cache deny-list by `jti`, `accounts/authentication.py`) | `accounts.tests...test_logout_ends_the_access_token_at_once` | unit |
 | 5.1 | Get started checklist | open | | |
 | 5.2 | Time used and what a run waits for | open | | |
 | 5.3 | Formatted answers, clickable sources | open | | |
@@ -101,7 +101,7 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 Phases 0, 1 and 2 are committed (session 2 finished Phase 2).
 Full backend suite: 334 pass. OPA 31/31. `tsc`, lint and contrast clean.
 
-Phase 3 committed except 3.8. Next: Phase 4 (4.3 VS Code already done in Phase 3). The Phase 2 notes below are kept for history.
+Phase 3 committed except 3.8. Phase 4: 4.2, 4.3, 4.6 (API), 4.7, 4.8 committed; 350 tests pass. Next: 4.4 Slack [R], 4.6 documents page, 4.1 members/account, 4.5 alerts text, then Phases 5-7, then 3.8. The original prompt is saved at /tmp/claude-1000/s/422447298059/scratchpad/master_prompt.md (may be cleared; the transcript has it too). The Phase 2 notes below are kept for history.
 
 1. **2.4 / 2.2 website:** `frontend/src/components/RunView.tsx` `Proposal`:
    use `action.page_result.sent` (now in the API) instead of `paged_at`; when

@@ -380,3 +380,46 @@ class RequeueTests(TestCase):
         self.assertIn((("event_id", str(event.id)), ("source_type", "event")), queued)
         self.assertIn((("runbook_id", str(runbook.id)), ("source_type", "runbook")), queued)
         self.assertNotIn(str(fresh.id), str(queued))
+
+
+class DocumentTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        from accounts.models import Organization, User
+
+        org = Organization.objects.create(name="D", slug="docs-d")
+        self.engineer = User.objects.create_user(email="e@d.test", password="pw", org=org, role="engineer")
+        self.viewer = User.objects.create_user(email="v@d.test", password="pw", org=org, role="viewer")
+        self.client_for = lambda user: (lambda c: (c.force_authenticate(user), c)[1])(APIClient())
+
+    def test_saving_a_document_again_replaces_it(self):
+        # 4.6: before, an edit kept the old copy too.
+        from integrations.models import Event
+
+        api = self.client_for(self.engineer)
+        with mock.patch("knowledge.views.chunk_and_embed.delay"):
+            first = api.post("/api/embeddings/ingest/", {"label": "Deploy guide", "text": "v1"})
+            second = api.post("/api/embeddings/ingest/", {"label": "Deploy guide", "text": "v2"})
+        self.assertEqual((first.status_code, second.status_code), (202, 202))
+        self.assertEqual(Event.objects.filter(event_type="manual_ingest").count(), 1)
+        self.assertEqual(Event.objects.get().raw_payload["text"], "v2")
+        docs = self.client_for(self.viewer).get("/api/knowledge/documents/").data
+        self.assertEqual([(d["label"], d["searchable"]) for d in docs], [("Deploy guide", False)])
+        self.assertEqual(
+            self.client_for(self.viewer).delete(f"/api/knowledge/documents/{docs[0]['id']}/").status_code, 403
+        )
+        self.assertEqual(api.delete(f"/api/knowledge/documents/{docs[0]['id']}/").status_code, 204)
+
+    def test_viewers_cannot_add_company_knowledge(self):
+        reply = self.client_for(self.viewer).post("/api/embeddings/ingest/", {"label": "x", "text": "y"})
+        self.assertEqual(reply.status_code, 403)
+
+    def test_bad_input_is_a_400_not_a_500(self):
+        # 4.7
+        api = self.client_for(self.engineer)
+        self.assertEqual(api.post("/api/embeddings/search/", {"query": "x", "top_k": "abc"}, format="json").status_code, 400)
+        self.assertEqual(api.post("/api/runbooks/", {"title": 123, "content": ["a"]}, format="json").status_code, 400)
+        self.assertEqual(api.post("/api/runbooks/search/", {"query": 5}, format="json").status_code, 400)
+        with mock.patch("runbooks.views._embed"):
+            self.assertEqual(api.post("/api/runbooks/", {"title": 123, "content": "ok"}, format="json").status_code, 201)

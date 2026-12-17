@@ -144,7 +144,7 @@ TEMPLATES = [
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "accounts.authentication.EndableJWTAuthentication",
         # VS Code uses a personal key. It has exactly the same role and company.
         "integrations.authentication.APIKeyAuthentication",
     ),

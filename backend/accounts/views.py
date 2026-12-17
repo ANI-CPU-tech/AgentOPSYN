@@ -1,7 +1,9 @@
 import hashlib
+import uuid
 
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed
@@ -23,6 +25,7 @@ from .serializers import (
     InviteSerializer,
     TeamSerializer,
 )
+from .authentication import end_access_token
 from .permissions import IsAdmin
 
 
@@ -150,6 +153,10 @@ class LogoutView(APIView):
     permission_classes = [HasCustomHeader]
 
     def post(self, request):
+        # S15: the access token stops working now, not in 15 minutes.
+        header = request.headers.get("Authorization", "")
+        if header.startswith("Bearer "):
+            end_access_token(header[7:].strip())
         raw = request.COOKIES.get(settings.REFRESH_COOKIE_NAME)
         if raw:
             try:
@@ -245,29 +252,45 @@ class APIKeyRevokeView(APIView):
 
 
 class TeamListCreateView(APIView):
-    """Admin-only view to create and list teams for the Org."""
+    """Everyone sees the company's teams; only admins create them (B18)."""
 
-    permission_classes = [IsAdmin]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        teams = Team.objects.filter(org=request.user.org)
+        teams = Team.objects.filter(org=request.user.org).order_by("name")
         return Response(TeamSerializer(teams, many=True).data)
 
     def post(self, request):
+        if request.user.role != "admin":
+            return Response(
+                {"detail": "Only an admin can create a team."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         serializer = TeamSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        # Ensure the team belongs to the admin's organization
-        serializer.save(org=request.user.org)
+        repo = serializer.validated_data["repo_full_name"]
+        duplicate = {"detail": "A team for this repository already exists."}
+        if Team.objects.filter(org=request.user.org, repo_full_name=repo).exists():
+            return Response(duplicate, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            with transaction.atomic():
+                serializer.save(org=request.user.org)
+        except IntegrityError:  # Two admins at the same moment.
+            return Response(duplicate, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
 class AssignUserTeamView(APIView):
-    """Admin-only view to move a user into a team."""
+    """A person picks their own team; an admin can set anyone's (B18)."""
 
-    permission_classes = [IsAdmin]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request, user_id):
-        # 1. Find the user (must be in the same org)
+        if request.user.role != "admin" and str(user_id) != str(request.user.id):
+            return Response(
+                {"detail": "Only an admin can change someone else's team."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         try:
             user_to_update = User.objects.get(id=user_id, org=request.user.org)
         except User.DoesNotExist:
@@ -275,18 +298,16 @@ class AssignUserTeamView(APIView):
                 {"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND
             )
 
-        # 2. Find the team (must be in the same org)
         team_id = request.data.get("team_id")
         if team_id:
             try:
-                team = Team.objects.get(id=team_id, org=request.user.org)
-                user_to_update.team = team
-            except Team.DoesNotExist:
+                team = Team.objects.get(id=uuid.UUID(str(team_id)), org=request.user.org)
+            except (Team.DoesNotExist, ValueError):
                 return Response(
                     {"detail": "Team not found."}, status=status.HTTP_400_BAD_REQUEST
                 )
+            user_to_update.team = team
         else:
-            # If no team_id is passed, remove them from their current team
             user_to_update.team = None
 
         user_to_update.save(update_fields=["team"])
