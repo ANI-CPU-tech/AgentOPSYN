@@ -63,7 +63,7 @@ Checked on 2026-12-08. Line numbers may move.
 | B36 | Fixed 2026-12-17 (Phase 7): after Stop on a run waiting for a change, the chat stopped checking before the worker ended the run and kept saying "Needs a decision" | `frontend/src/components/AgentChat.tsx` | Fixed | — |
 | S21 | Fixed 2026-12-17 (5.3): a source link from a tool result was used as `href` without a check, so a `javascript:` link could run in the page; now only http(s) links open | `frontend/src/components/RunView.tsx` | Fixed | — |
 | B37 | Web, worker and agent still import PyTorch through `sentence_transformers` at start (about 400 MB each) although the embedder now holds the model; a lazy import would save it but tests patch that name | `backend/knowledge/tasks.py` | Open | Low |
-| B38 | 3.8 not done: each tool call opens a new MCP session and lists tools again | `backend/gateway/service.py` | Open | Medium |
+| B38 | Fixed 2026-12-17 (3.8): each tool call listed every tool again. A run's read calls now share one listing per server and person (at most 120 s old); the changed-tool check still runs on each call. Still open, low: each call opens its own connection (one `server/discover` round trip) | `backend/gateway/service.py` `_listing_for`, `backend/gateway/client.py` `call_tool` | Fixed (listing) | Low |
 
 ## Fixed on 2026-12-08
 

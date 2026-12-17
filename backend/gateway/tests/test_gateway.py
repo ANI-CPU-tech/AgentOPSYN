@@ -416,6 +416,37 @@ class ToolCallTests(GatewayTestCase):
         tool.refresh_from_db()
         self.assertEqual((tool.status, tool.allowed, tool.differs_at), ("changed", False, None))
 
+    def test_one_run_lists_tools_once(self):
+        # 3.8: a run's read calls reuse the tool list; the changed-tool check still runs.
+        from agent.models import AgentRun
+
+        tool = self.ready_tool()
+        run = AgentRun.objects.create(
+            org=self.org, user=self.admin, trigger="question", input_text="q"
+        )
+        self.provider.methods.clear()
+        for text in ("a", "b", "c"):
+            result = service.call_tool(self.admin, tool, {"text": text}, read_only=True, run=run)
+            self.assertFalse(result.is_error)
+        self.assertEqual(self.provider.methods.count("tools/list"), 1, self.provider.methods)
+        self.assertEqual([c[1] for c in self.provider.calls], ["a", "b", "c"])
+
+        # Another run, or a call outside a run, lists again.
+        other = AgentRun.objects.create(
+            org=self.org, user=self.admin, trigger="question", input_text="q"
+        )
+        service.call_tool(self.admin, tool, {"text": "d"}, read_only=True, run=other)
+        service.call_tool(self.admin, tool, {"text": "e"}, read_only=True)
+        self.assertEqual(self.provider.methods.count("tools/list"), 3)
+
+        # A reload that changes the reviewed tool is still caught within the run.
+        McpTool.objects.filter(pk=tool.pk).update(fingerprint="something-else")
+        tool.refresh_from_db()
+        with self.assertRaises(GatewayError) as caught:
+            service.call_tool(self.admin, tool, {"text": "f"}, read_only=True, run=run)
+        self.assertEqual(caught.exception.code, "tool_changed")
+        self.assertNotIn(("echo", "f"), self.provider.calls)
+
     def test_sync_turns_off_changed_tools(self):
         tool = self.ready_tool()
         self.provider.set_description("Different")

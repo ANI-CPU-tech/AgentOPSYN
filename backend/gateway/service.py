@@ -3,6 +3,8 @@
 import hashlib
 import json
 import logging
+import threading
+import time
 import uuid
 
 from django.db import transaction
@@ -343,6 +345,34 @@ def undo_problem(user, tool, arguments, action):
     return None
 
 
+# 3.8: one tool listing per run, server and person, for read calls only.
+RUN_TOOLS_SECONDS = 120
+RUN_TOOLS_MAX = 100
+_run_tools: dict[tuple, tuple[float, list]] = {}
+_run_tools_lock = threading.Lock()
+
+
+def _listing_for(user, tool, run, read_only, changes):
+    """A shared list for this run's read calls, or None to list again.
+
+    Approvals, undos and anything that can change something always list again,
+    so the changed-tool check sees what the server says right now. A read call
+    still runs the check, against a listing at most RUN_TOOLS_SECONDS old.
+    """
+    if run is None or not read_only or changes or not is_read_only(tool):
+        return None
+    key = (str(run.id), user.pk, tool.server_id)
+    now = time.monotonic()
+    with _run_tools_lock:
+        for old in [k for k, (at, _) in _run_tools.items() if now - at > RUN_TOOLS_SECONDS]:
+            del _run_tools[old]
+        if key not in _run_tools:
+            if len(_run_tools) >= RUN_TOOLS_MAX:
+                del _run_tools[next(iter(_run_tools))]
+            _run_tools[key] = (now, [])
+        return _run_tools[key][1]
+
+
 def call_tool(
     user,
     tool,
@@ -446,8 +476,12 @@ def call_tool(
                 "run.id": str(run.id) if run else "",
             },
         ):
+            listing = _listing_for(
+                user, tool, run, read_only, approved_action or undo_action
+            )
             result = client.call_tool(
-                server.url, token, tool.name, arguments, check_tool, server.name
+                server.url, token, tool.name, arguments, check_tool, server.name,
+                tools=listing,
             )
     except GatewayError as exc:
         if changed:

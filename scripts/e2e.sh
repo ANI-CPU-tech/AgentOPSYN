@@ -36,7 +36,8 @@ case "${1:-test}" in
     up
     [ -d e2e/node_modules ] || (cd e2e && npm ci)
     # The Playwright image has all three browsers and their system libraries.
-    docker run --rm --network host -v "$PWD/e2e:/e2e" -w /e2e -e HOME=/tmp \
+    # Run as the caller so test-results stay writable for the host run.
+    docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD/e2e:/e2e" -w /e2e -e HOME=/tmp \
       "mcr.microsoft.com/playwright:v$(node -p "require('./e2e/node_modules/@playwright/test/package.json').version")-noble" \
       npx playwright test --project=layout-chromium --project=layout-firefox --project=layout-webkit
     ;;

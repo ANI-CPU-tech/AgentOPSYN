@@ -137,7 +137,7 @@ Restore was tested locally. Deploy and rollback are written but not yet run on a
 Item details and test names are in `PROGRESS.md` (Item table).
 
 - [x] Phases 0-2: security, chat, approvals, guard, drafts, rollout checks
-- [x] Phase 3 except 3.8 (one MCP session per run: open, KNOWN_ISSUES B38)
+- [x] Phase 3, including 3.8 (a run lists each server's tools once; each call still opens its own connection)
 - [x] Phase 4: logout, teams, members and passwords, Slack, alerts and test alert, documents
 - [x] Phase 5: get started, waiting reasons, formatted answers, next steps, live decisions, examples, layout in three browsers
 - [x] Phase 6: health checks, one embedding service, pinned database image, Node 24 and bundled fonts, dead code

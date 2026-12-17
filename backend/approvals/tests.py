@@ -39,7 +39,7 @@ class FakeGateway:
             annotations=tool.annotations,
         )
 
-    def call(self, url, token, name, arguments, check_tool, label="The server"):
+    def call(self, url, token, name, arguments, check_tool, label="The server", tools=None):
         self.calls.append((name, arguments))
         live = McpTool.objects.get(server=self.tool.server, name=name)
         check_tool(self.info(live))
@@ -463,7 +463,7 @@ class HonestResultTests(ActionTestCase):
             self.approve(action)
         original = self.fake.call
 
-        def slow(url, token, name, arguments, check_tool, label="The server"):
+        def slow(url, token, name, arguments, check_tool, label="The server", tools=None):
             result = original(url, token, name, arguments, check_tool)
             if name == "scale_deployment":
                 raise ServerUnavailable("The server took too long.", code="result_unknown")
@@ -485,7 +485,7 @@ class HonestResultTests(ActionTestCase):
             self.approve(action)
         original = self.fake.call
 
-        def slow(url, token, name, arguments, check_tool, label="The server"):
+        def slow(url, token, name, arguments, check_tool, label="The server", tools=None):
             result = original(url, token, name, arguments, check_tool)
             if name == "scale_deployment":
                 raise ServerUnavailable("Too long.", code="result_unknown")

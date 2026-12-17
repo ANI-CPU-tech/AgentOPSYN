@@ -138,8 +138,13 @@ def list_tools(url, token, label="The server") -> list[ToolInfo]:
     return async_to_sync(_session)(url, token, _list_all, label)
 
 
-def call_tool(url, token, name, arguments, check_tool, label="The server") -> ToolResult:
-    """`check_tool(ToolInfo | None)` runs on the live tool just before the call.
+def call_tool(
+    url, token, name, arguments, check_tool, label="The server", tools=None
+) -> ToolResult:
+    """`check_tool(ToolInfo | None)` runs on the listed tool just before the call.
+
+    `tools` (3.8) lets a caller reuse a listing: a filled list is used as is,
+    an empty one is filled with the server's listing.
 
     A failure after the call was sent raises code "result_unknown": the server
     may have done it, so the caller must check before sending it again (2.1).
@@ -148,8 +153,18 @@ def call_tool(url, token, name, arguments, check_tool, label="The server") -> To
 
     async def work(client):
         nonlocal sent
-        live = next((t for t in await _list_all(client) if t.name == name), None)
+        if not tools:
+            listed = await _list_all(client)
+            if tools is not None:
+                tools[:] = listed
+        else:
+            listed = tools
+        live = next((t for t in listed if t.name == name), None)
         check_tool(live)
+        schemas = getattr(client.session, "_tool_output_schemas", None)
+        if live is not None and isinstance(schemas, dict) and name not in schemas:
+            # shortcut: private SDK cache; without it the SDK lists tools again to check the result.
+            schemas[name] = live.output_schema
         sent = True
         return _limit_result(await client.call_tool(name, arguments))
 
