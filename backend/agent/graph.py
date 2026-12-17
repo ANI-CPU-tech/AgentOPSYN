@@ -342,6 +342,44 @@ def triage(state: State):
     }
 
 
+RUNBOOK_ASK = re.compile(r"\b(runbooks?|playbooks?|fix guides?)\b", re.I)
+RUNBOOK_SKIP = {
+    "runbook", "runbooks", "playbook", "playbooks", "guide", "guides", "show",
+    "find", "list", "give", "what", "which", "have", "there", "about", "with",
+    "issue", "issues", "problem", "problems", "that", "this", "your", "from",
+}
+
+
+def _runbooks_asked_for(run, seen_ids):
+    """5.6: a question that asks for runbooks gets the matching published ones by name or text."""
+    from django.db.models import Q
+
+    from runbooks.models import Runbook
+
+    if not RUNBOOK_ASK.search(run.input_text):
+        return []
+    words = [
+        w for w in re.findall(r"[a-z0-9]{4,}", run.input_text.lower()) if w not in RUNBOOK_SKIP
+    ][:8]
+    rows = Runbook.objects.filter(org_id=run.org_id, status="published", is_archived=False)
+    if words:
+        match = Q()
+        for word in words:
+            match |= Q(title__icontains=word) | Q(content__icontains=word)
+        rows = rows.filter(match)
+    base = settings.FRONTEND_URL.rstrip("/")
+    return [
+        {
+            "kind": "knowledge",
+            "label": f"Runbook: {rb.title}"[:200],
+            "text": f"{rb.title}\n{rb.content}"[:2000],
+            "url": f"{base}/runbooks/{rb.pk}",
+        }
+        for rb in rows.order_by("-updated_at")[:4]
+        if str(rb.pk) not in seen_ids
+    ]
+
+
 def _search_knowledge(run):
     say(run, "investigate", "Searching saved knowledge")
     team = run.user.team if run.user else None
@@ -355,7 +393,7 @@ def _search_knowledge(run):
     except Exception:
         # Saved knowledge only adds context; a broken search must not end the run.
         logger.exception("Knowledge search failed for run %s", run.pk)
-        return []
+        found = {"results": []}
     findings = []
     for row in found["results"]:
         own_event = run.event_id and row["event_id"] == str(run.event_id)
@@ -377,6 +415,9 @@ def _search_knowledge(run):
                 ),
             }
         )
+    seen = {f["url"].rsplit("/", 1)[-1] for f in findings if "/runbooks/" in f["url"]}
+    for item in _runbooks_asked_for(run, seen):
+        findings.append({"id": f"S{len(findings) + 1}", **item})
     return findings
 
 

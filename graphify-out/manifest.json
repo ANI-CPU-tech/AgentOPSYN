@@ -96,9 +96,9 @@
     "semantic_hash": ""
   },
   "backend/agent/tests.py": {
-    "mtime": 1797485795.2634308,
-    "seen": 1797485944.4786005,
-    "ast_hash": "3e66262aa2283edd00ff94d3bfa5911a",
+    "mtime": 1797491119.5919063,
+    "seen": 1797491308.719247,
+    "ast_hash": "b08f05417379f3bc5d9c51db9c5d4046",
     "semantic_hash": ""
   },
   "backend/agent/urls.py": {
@@ -516,9 +516,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/AgentChat.tsx": {
-    "mtime": 1797485487.5749178,
-    "seen": 1797485944.4813895,
-    "ast_hash": "3a733a233f5fc0148cf29cafe1bdab83",
+    "mtime": 1797491284.2433572,
+    "seen": 1797491308.72243,
+    "ast_hash": "a8f6eb176df0494fef98bfd37943dcf4",
     "semantic_hash": ""
   },
   "frontend/src/utils/api.ts": {
@@ -894,9 +894,9 @@
     "semantic_hash": ""
   },
   "backend/agent/graph.py": {
-    "mtime": 1797484932.464464,
-    "seen": 1797485944.4783084,
-    "ast_hash": "887271c828caa1f090f17d8f90781062",
+    "mtime": 1797491164.2977529,
+    "seen": 1797491308.718947,
+    "ast_hash": "a54b67c7c04086fe0e3df3aa54008357",
     "semantic_hash": ""
   },
   "backend/agent/llm.py": {
@@ -954,9 +954,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/RunView.tsx": {
-    "mtime": 1797483731.6712859,
-    "seen": 1797484557.7599735,
-    "ast_hash": "52176a5e0b6c0e9aec0989e42dfca020",
+    "mtime": 1797491080.1472075,
+    "seen": 1797491308.7224743,
+    "ast_hash": "896c6870b5a332da4c1ed7763c6faba9",
     "semantic_hash": ""
   },
   ".github/copilot-instructions.md": {
@@ -972,9 +972,9 @@
     "semantic_hash": ""
   },
   "PROGRESS.md": {
-    "mtime": 1797490960.9758947,
-    "seen": 1797490963.406428,
-    "ast_hash": "f87807f1bc9af5d8d8e144d307ba3265",
+    "mtime": 1797491305.9059825,
+    "seen": 1797491308.7230275,
+    "ast_hash": "84a8e4c8f0e5ee94a4f7cdb4f1efe3ac",
     "semantic_hash": ""
   },
   ".github/workflows/deploy.yml": {
@@ -1230,9 +1230,9 @@
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/approvals/page.tsx": {
-    "mtime": 1797483526.0701127,
-    "seen": 1797484557.7595112,
-    "ast_hash": "75acdc0160983f926e4dcf10464985e3",
+    "mtime": 1797491080.1468728,
+    "seen": 1797491308.721895,
+    "ast_hash": "dfa8c022cbd6fc9ee56dcd0de1780531",
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/ask/page.tsx": {
@@ -1254,9 +1254,9 @@
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/dashboard/page.tsx": {
-    "mtime": 1797485480.4895453,
-    "seen": 1797485944.4810433,
-    "ast_hash": "2d172a49183a7c9db9744a39bdca07e2",
+    "mtime": 1797490982.925463,
+    "seen": 1797491308.7219725,
+    "ast_hash": "1e05e8d6869ed251574f54be9956cfc5",
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/error.tsx": {
@@ -1467,6 +1467,18 @@
     "mtime": 1797490943.7621202,
     "seen": 1797490963.4055321,
     "ast_hash": "1ccc9ac5ee3030460ece90060b2e807f",
+    "semantic_hash": ""
+  },
+  "frontend/scripts/check-answer.mjs": {
+    "mtime": 1797491016.165311,
+    "seen": 1797491308.721845,
+    "ast_hash": "5beff2420cc49583d4fbe24f61d4db84",
+    "semantic_hash": ""
+  },
+  "frontend/src/lib/answer.ts": {
+    "mtime": 1797491016.1653044,
+    "seen": 1797491308.722677,
+    "ast_hash": "7a9511290bebfcf02180f8e3525ba4e3",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

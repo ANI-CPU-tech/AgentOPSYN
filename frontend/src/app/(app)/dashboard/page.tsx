@@ -102,7 +102,9 @@ export default function OverviewPage() {
     if (draft.trim()) router.push(`/ask?q=${encodeURIComponent(draft.trim())}`);
   };
 
-  const setup = serverList && history ? [ready.length > 0, history.length > 0] : null;
+  // 5.1: each step is ticked from real data, not from a saved checklist.
+  const toolsReady = serverList?.some((s) => s.is_enabled && s.tool_count.allowed > 0) ?? false;
+  const setup = serverList && history ? [ready.length > 0, toolsReady, history.length > 0] : null;
 
   return (
     <>
@@ -196,7 +198,10 @@ export default function OverviewPage() {
             <Step done={setup[0]} href="/connectors">
               Connect a tool and sign in with your own account
             </Step>
-            <Step done={setup[1]} href="/ask">
+            <Step done={setup[1]} href="/connectors">
+              {user.role === 'admin' ? 'Load its tools and allow the ones the AI may use' : 'An admin loads its tools and allows the ones the AI may use'}
+            </Step>
+            <Step done={setup[2]} href="/ask">
               Ask your first question
             </Step>
           </ol>

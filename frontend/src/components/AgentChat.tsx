@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, KeyboardEvent } from "react";
 import { api, errorText } from "@/utils/api";
 import { RUN_STATUS } from "@/lib/format";
-import RunView, { isActive, needsPolling, Run } from "./RunView";
+import RunView, { isActive, needsPolling, Run, waitsForDecision } from "./RunView";
 import { BookIcon, LogoMark, SendIcon, SparkIcon, StopIcon } from "./icons";
 import { Badge, buttonClass, CopyButton, Notice, Spinner } from "./ui";
 
@@ -27,12 +27,26 @@ function merge(older: Item[], newer: Item[]) {
 }
 
 const POLL_MS = 1500;
+const DECISION_POLL_MS = 5000;
 const MAX_LENGTH = 4000;
-const EXAMPLES = [
-  "What caused the last critical incident?",
-  "Show me runbooks for database issues",
-  "Summarize today's GitHub activity",
+// 5.6: only questions the person's connected tools (or saved runbooks) can answer.
+const EXAMPLES: { text: string; needs: string | null }[] = [
+  { text: "Show me runbooks for database issues", needs: null },
+  { text: "What GitHub account am I logged in as?", needs: "github" },
+  { text: "Which pull requests were merged in the last day?", needs: "github" },
+  { text: "Which Jira issues are open and high priority?", needs: "atlassian" },
+  { text: "Find the Notion page about on-call", needs: "notion" },
+  { text: "Which Sentry errors are new today?", needs: "sentry" },
+  { text: "Which Datadog monitors are alerting?", needs: "datadog" },
+  { text: "Which PagerDuty incidents are open?", needs: "pagerduty" },
 ];
+
+interface ReadyServer {
+  catalog_key: string;
+  is_enabled: boolean;
+  my_status: string;
+  tool_count: { allowed: number };
+}
 
 export default function AgentChat({ canDecide }: { canDecide: boolean }) {
   const asked = useRef(false);
@@ -42,6 +56,21 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [connected, setConnected] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    api<ReadyServer[]>("/mcp/servers/")
+      .then((list) =>
+        setConnected(
+          new Set(
+            list
+              .filter((s) => s.is_enabled && s.tool_count.allowed > 0 && (s.my_status === "connected" || s.my_status === "not_needed"))
+              .map((s) => s.catalog_key),
+          ),
+        ),
+      )
+      .catch(() => setConnected(new Set())); // Examples are a hint only.
+  }, []);
+  const examples = EXAMPLES.filter((e) => e.needs === null || connected.has(e.needs)).slice(0, 4);
   const [runbooks, setRunbooks] = useState<Record<string, "generating" | "done" | "error">>({});
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -71,7 +100,8 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
 
 
   // Follow unfinished questions, also after a page reload.
-  const activeIds = items.filter((i) => needsPolling(i.run)).map((i) => i.id).join(",");
+  const activeIds = items.filter((i) => needsPolling(i.run) || waitsForDecision(i.run)).map((i) => i.id).join(",");
+  const busyNow = items.some((i) => needsPolling(i.run));
   useEffect(() => {
     if (!activeIds) return;
     let stopped = false;
@@ -83,14 +113,15 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
       } catch (err) {
         if (!stopped) setError(errorText(err));
       }
-      if (!stopped) timer = setTimeout(poll, POLL_MS);
+      if (!stopped) timer = setTimeout(poll, delay);
     };
-    timer = setTimeout(poll, POLL_MS);
+    const delay = busyNow ? POLL_MS : DECISION_POLL_MS;
+    timer = setTimeout(poll, delay);
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [activeIds, refresh]);
+  }, [activeIds, busyNow, refresh]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -189,7 +220,7 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
             RunWISE investigates with the tools you are signed in to, and names its sources. It never changes anything without a person&apos;s approval.
           </p>
           <ul className="mt-6 flex flex-wrap justify-center gap-2">
-            {EXAMPLES.map((text) => (
+            {examples.map(({ text }) => (
               <li key={text}>
                 <button type="button" onClick={() => send(text)} disabled={sending} className={`${buttonClass("secondary", "sm")} py-1.5`}>
                   <SparkIcon className="text-accent" /> {text}

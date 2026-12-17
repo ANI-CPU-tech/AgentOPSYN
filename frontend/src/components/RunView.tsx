@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, errorText } from '@/utils/api';
+import { blocks, safeUrl, type Inline } from '@/lib/answer';
 import { dateTime, riskOf } from '@/lib/format';
 import { AlertIcon, ExternalIcon, InfoIcon, ShieldIcon, ToolIcon } from './icons';
 import { Badge, buttonClass, inputClass, JsonBlock, Notice, Spinner, StatusDot } from './ui';
@@ -123,6 +124,7 @@ function Waiting({ run }: { run: Run }) {
           Waiting for the AI service&apos;s limit: {left} s left.
         </p>
       )}
+      {(waiting?.for === 'permission' || waiting?.for === 'approval') && <p className="text-warning">{waiting.detail}</p>}
       {typeof run.elapsed_seconds === 'number' && <p className="text-xs text-muted-foreground">Time used: {minutesAndSeconds(run.elapsed_seconds)}</p>}
     </div>
   );
@@ -133,6 +135,9 @@ export const isActive = (run: RunSummary | Run | null) =>
   run?.status === 'queued' ||
   run?.status === 'running' ||
   (run?.status === 'waiting_approval' && 'answer' in run && !run.answer && Boolean(run.tool_requests?.length));
+
+/** 5.5: a change waits for someone; check slowly so another person's decision shows up. */
+export const waitsForDecision = (run: Run | null) => Boolean(run?.actions.some((action) => action.status === 'pending'));
 
 /** Also follow a finished answer while an approved change is still running. */
 export const needsPolling = (run: Run | null) =>
@@ -156,6 +161,7 @@ interface Props {
 
 /** Everything the AI did for one question or alert. All text is shown as plain text. */
 export default function RunView({ run, canDecide, onChange, queryId }: Props) {
+  const sourcesId = `sources${useId().replace(/[^\w-]/g, '')}`;
   const asking = (run.tool_requests ?? []).filter((r) => r.status === 'pending');
   if (isActive(run)) {
     return (
@@ -190,28 +196,102 @@ export default function RunView({ run, canDecide, onChange, queryId }: Props) {
 
   return (
     <div className="space-y-4">
-      {run.answer && <div className="leading-relaxed break-words whitespace-pre-wrap">{run.answer}</div>}
-      {run.status === 'failed' && <Notice text={run.error || 'The investigation failed.'} />}
+      {run.answer && <Answer text={run.answer} sourcesId={sourcesId} />}
+      {run.status === 'failed' && (
+        <div className="space-y-1">
+          <Notice text={run.error || 'The investigation failed.'} />
+          <p className="text-sm text-muted-foreground">Next: {nextStep(run.error)}</p>
+        </div>
+      )}
       {run.status === 'cancelled' && <p className="text-sm text-muted-foreground italic">Stopped.</p>}
       {run.answer && !run.grounded && <Notice kind="warning" text="This answer names no source, so check it before you rely on it." />}
       {run.notice && <p className="rounded-md border bg-muted p-3 text-sm whitespace-pre-wrap">{run.notice}</p>}
       {run.actions.map((action) => (
         <Proposal key={action.id} action={action} canDecide={canDecide} onChange={onChange} />
       ))}
-      {run.sources.length > 0 && <Sources sources={run.sources} />}
+      {run.sources.length > 0 && <Sources sources={run.sources} id={sourcesId} />}
     </div>
   );
 }
 
-function Sources({ sources }: { sources: Source[] }) {
+/** 5.4: every failure says what to do next. */
+function nextStep(error: string) {
+  const e = (error || '').toLowerCase();
+  if (e.includes('sign in') || e.includes('sign-in')) return 'sign in again on the Connectors page, then ask again.';
+  if (e.includes('limit')) return 'wait for the limit to reset, or ask an admin to raise it, then ask again.';
+  if (e.includes('worker') || e.includes('no worker')) return 'ask an admin to start the AI worker, then ask again.';
+  if (e.includes('permission')) return 'ask again and allow the tool when RunWISE asks.';
+  return 'ask again. If it fails the same way, send this message to an admin.';
+}
+
+function Parts({ parts, sourcesId }: { parts: Inline[]; sourcesId: string }) {
+  return parts.map((p, i) => {
+    if (p.t === 'bold') return <strong key={i}>{p.v}</strong>;
+    if (p.t === 'code') return <code key={i} className="rounded bg-muted px-1 font-mono text-[0.9em]">{p.v}</code>;
+    if (p.t === 'cite')
+      return (
+        <a
+          key={i}
+          href={`#${sourcesId}-${p.id}`}
+          onClick={() => {
+            const box = document.getElementById(sourcesId);
+            if (box instanceof HTMLDetailsElement) box.open = true;
+          }}
+          className="rounded-sm font-mono text-xs text-primary hover:underline"
+          aria-label={`Source ${p.id}`}
+        >
+          [{p.id}]
+        </a>
+      );
+    return p.v;
+  });
+}
+
+/** 5.3: lists, headings, bold, code and clickable [S1]. Built from React elements, so outside text stays escaped. */
+function Answer({ text, sourcesId }: { text: string; sourcesId: string }) {
+  const items = blocks(text);
+  const out: React.ReactNode[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const b = items[i];
+    if (b.kind === 'li') {
+      const list = [];
+      while (i < items.length && items[i].kind === 'li') list.push(items[i++]);
+      i--;
+      out.push(
+        <ul key={`l${i}`} className="list-disc space-y-1 pl-5">
+          {list.map((li, j) => (
+            <li key={j}>
+              <Parts parts={li.parts} sourcesId={sourcesId} />
+            </li>
+          ))}
+        </ul>,
+      );
+    } else if (b.kind === 'h') {
+      out.push(
+        <p key={i} className="font-display font-bold">
+          <Parts parts={b.parts} sourcesId={sourcesId} />
+        </p>,
+      );
+    } else {
+      out.push(
+        <p key={i} className="whitespace-pre-wrap">
+          <Parts parts={b.parts} sourcesId={sourcesId} />
+        </p>,
+      );
+    }
+  }
+  return <div className="space-y-3 leading-relaxed break-words">{out}</div>;
+}
+
+function Sources({ sources, id }: { sources: Source[]; id: string }) {
   return (
-    <details className="group text-sm">
+    <details id={id} className="group text-sm">
       <summary className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm font-medium text-muted-foreground hover:text-foreground">
         <InfoIcon /> Sources ({sources.length})
       </summary>
       <ul className="mt-2 space-y-2">
         {sources.map((s) => (
-          <li key={s.id} className="rounded-md border bg-card p-3">
+          <li key={s.id} id={`${id}-${s.id}`} className="scroll-mt-20 rounded-md border bg-card p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs text-muted-foreground">[{s.id}]</span>
               <span className="font-medium break-words">{s.label}</span>
@@ -219,8 +299,8 @@ function Sources({ sources }: { sources: Source[] }) {
               {s.failed && <Badge tone="destructive">Did not work</Badge>}
               {!s.cited && !s.failed && <Badge>Not used in the answer</Badge>}
             </div>
-            {s.url && (
-              <a href={s.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">
+            {safeUrl(s.url) && (
+              <a href={safeUrl(s.url)!} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">
                 Open source <ExternalIcon />
               </a>
             )}

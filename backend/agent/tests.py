@@ -151,6 +151,25 @@ class QuestionTests(AgentTestCase):
         self.assertTrue(run.grounded)
         self.assertTrue(run.sources[0]["url"].endswith("/runbooks/rb-1"))
 
+    def test_runbook_question_finds_runbooks(self):
+        # 5.6: before, only the similarity search could find them, so a short
+        # "show me runbooks" question often found none.
+        from runbooks.models import Runbook
+
+        Runbook.objects.create(
+            org=self.org, title="Database failover", content="Promote the replica.", status="published"
+        )
+        Runbook.objects.create(
+            org=self.org, title="Database draft", content="Not reviewed.", status="draft"
+        )
+        Runbook.objects.create(
+            org=self.org, title="Checkout latency", content="Clear the cache.", status="published"
+        )
+        run = self.ask("Show me runbooks for database issues", replies=[said("Use [S1].")])
+        labels = [s["label"] for s in run.sources]
+        self.assertEqual(labels, ["Runbook: Database failover"])
+        self.assertTrue(run.grounded)
+
     def test_made_up_sources_are_removed(self):
         run = self.ask(replies=[said("It broke [S7] again 【S9†L1】.")])
         self.assertEqual(run.answer, "It broke  again .")

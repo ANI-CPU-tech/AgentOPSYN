@@ -39,16 +39,26 @@ const asRunAction = (a: QueuedAction): RunAction => ({
   warnings: a.payload.warnings ?? [],
 });
 
+const REFRESH_MS = 10000;
+
 export default function ApprovalsPage() {
   const { user, refreshPending } = useSession();
   const [pending, setPending] = useState<QueuedAction[] | null>(null);
   // Changes decided on this page stay visible, so people see the run, the check and undo.
   const [decided, setDecided] = useState<Record<string, QueuedAction>>({});
   const [error, setError] = useState('');
+  const [elsewhere, setElsewhere] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      setPending(await api<QueuedAction[]>('/actions/pending/'));
+      const fresh = await api<QueuedAction[]>('/actions/pending/');
+      setPending((old) => {
+        // 5.5: a change that left the list without a decision here was decided by someone else (or stopped).
+        const ids = new Set(fresh.map((a) => a.id));
+        const gone = (old ?? []).filter((a) => !ids.has(a.id)).length;
+        if (gone) setElsewhere((n) => n + gone);
+        return fresh;
+      });
       setError('');
     } catch (err) {
       setError(errorText(err));
@@ -61,10 +71,19 @@ export default function ApprovalsPage() {
     if (canDecide(user)) void load();
   }, [load, user]);
 
+  useEffect(() => {
+    if (!canDecide(user)) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [load, user]);
+
   const changed = async (id: string) => {
     try {
       const fresh = await api<QueuedAction>(`/actions/${id}/`);
       setDecided((old) => ({ ...old, [id]: fresh }));
+      setPending((old) => old && old.filter((a) => a.id !== id));
     } catch (err) {
       setError(errorText(err));
     }
@@ -94,6 +113,12 @@ export default function ApprovalsPage() {
         }
       />
       <Notice text={error} />
+      {elsewhere > 0 && (
+        <Notice
+          kind="info"
+          text={`${elsewhere === 1 ? '1 change was' : `${elsewhere} changes were`} decided or stopped by someone else, so ${elsewhere === 1 ? 'it left' : 'they left'} this list. The chat shows the result.`}
+        />
+      )}
       {!pending && !error && (
         <div className="space-y-4">
           <Skeleton className="h-40" />

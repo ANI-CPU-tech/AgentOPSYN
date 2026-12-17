@@ -81,12 +81,12 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 4.6 | Edited document kept twice; viewers add knowledge | fixed: one document per name (re-save replaces); engineers and admins only; `GET /api/knowledge/documents/` (with `searchable`), `DELETE /api/knowledge/documents/<id>/`. Website: Settings > Documents lists documents with Searchable / Getting ready / Could not be read, checks again every 4 s while one is getting ready, and lets engineers and admins add, replace and remove (viewers only read) | `knowledge.tests.DocumentTests` (2) | unit; page compiles (HTTP 200), not clicked |
 | 4.7 | Bad input returns 500 | fixed for search (`top_k`), runbook create/edit/search, documents | `DocumentTests.test_bad_input_is_a_400_not_a_500` | unit |
 | 4.8 | Token works after logout (S15) | fixed: logout ends the access token at once (cache deny-list by `jti`, `accounts/authentication.py`) | `accounts.tests...test_logout_ends_the_access_token_at_once` | unit |
-| 5.1 | Get started checklist | open | | |
-| 5.2 | Time used and what a run waits for | open | | |
-| 5.3 | Formatted answers, clickable sources | open | | |
-| 5.4 | Every failed run has a reason and Try again | open | | |
-| 5.5 | Chat and Approvals update when others decide | open | | |
-| 5.6 | Example questions that work | open | | |
+| 5.1 | Get started checklist | fixed: Overview shows three steps ticked from live data: a tool connected and signed in, tools allowed (`tool_count.allowed`), a question asked | tsc, lint | not clicked |
+| 5.2 | Time used and what a run waits for | fixed: running view shows time used, a stopped worker, the AI limit countdown, and now also "waiting for you to allow a tool" / "waiting for approval" from `run.waiting` | tsc, lint | not clicked |
+| 5.3 | Formatted answers, clickable sources | fixed: `lib/answer.ts` turns lists, headings, **bold**, `code` and [S1] into React elements (no HTML, so outside text stays escaped); [S1] opens Sources and jumps to it. Source links open only if http(s) (a `javascript:` link from a tool result could run before) | `node frontend/scripts/check-answer.mjs` (escaping, blocks, safe links) | script; not clicked |
+| 5.4 | Every failed run has a reason and Try again | fixed: the reason, a "Next:" step chosen from the reason (sign in, limit, worker, permission, otherwise ask again or tell an admin), and the existing "Ask again" button | tsc, lint | not clicked |
+| 5.5 | Chat and Approvals update when others decide | fixed: chat checks every 5 s while a change waits for a decision; Approvals refreshes every 10 s while visible and says when a change was decided or stopped by someone else | tsc, lint | not clicked with two people |
+| 5.6 | Example questions that work | fixed: chat examples are chosen from the connectors this person can use (GitHub, Jira, Notion, Sentry, Datadog, PagerDuty); the runbooks example is always shown. A question naming runbooks now also finds published runbooks by title or text (drafts never), labelled "Runbook: <title>" | `agent.tests.QuestionTests.test_runbook_question_finds_runbooks` (failed before: no sources) | unit; real bge-m3 not run |
 | 5.7 | Keyboard, widths, three browsers | open | | |
 | 6.1 | Production site cannot start (health check) | fixed: `backend/middleware.py` answers `/api/health/` and `/api/ready/` before the host check and https redirect; other paths keep both | `backend.tests_health.ProductionHealthTests` | unit; prod compose not run yet (6.5) |
 | 6.2 | One embedding service | open | | |
