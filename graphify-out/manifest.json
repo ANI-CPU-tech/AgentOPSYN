@@ -972,9 +972,9 @@
     "semantic_hash": ""
   },
   "PROGRESS.md": {
-    "mtime": 1797494642.0729175,
-    "seen": 1797494645.9073884,
-    "ast_hash": "0a079a87e9846fe1d420e85bc9f5609c",
+    "mtime": 1797495026.4077466,
+    "seen": 1797495029.2156792,
+    "ast_hash": "887bf52feac6eb8a1a0f7b0b7e67e0d9",
     "semantic_hash": ""
   },
   ".github/workflows/deploy.yml": {
@@ -1536,9 +1536,15 @@
     "semantic_hash": ""
   },
   "scripts/e2e.sh": {
-    "mtime": 1797492255.660682,
-    "seen": 1797494645.9071884,
-    "ast_hash": "25609114f2626fcec4cfb111b5819db6",
+    "mtime": 1797495026.4069679,
+    "seen": 1797495029.2154832,
+    "ast_hash": "cd6a790de835ea95eb2ed9f3aa952fc6",
+    "semantic_hash": ""
+  },
+  "e2e/tests/layout.spec.ts": {
+    "mtime": 1797494663.772887,
+    "seen": 1797495029.214291,
+    "ast_hash": "c76f938510dc853efd809a9c11e41045",
     "semantic_hash": ""
   },
   "e2e/package-lock.json": {

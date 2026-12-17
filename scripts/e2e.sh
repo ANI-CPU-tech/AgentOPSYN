@@ -4,6 +4,7 @@
 #
 #   scripts/e2e.sh up     # build, start, migrate
 #   scripts/e2e.sh test   # run the Playwright scenarios (starts the stack first)
+#   scripts/e2e.sh layout # 5.7: widths and labels in Chromium, Firefox, WebKit (Docker image)
 #   scripts/e2e.sh stop   # stop the containers; data stays (never `down -v`)
 #   scripts/e2e.sh dc ... # any docker compose command for the e2e project
 set -euo pipefail
@@ -29,7 +30,15 @@ case "${1:-test}" in
     up
     cd e2e
     [ -d node_modules ] || npm ci
-    npx playwright test "${@:2}"
+    npx playwright test --project=scenarios "${@:2}"
     ;;
-  *) echo "Usage: $0 up|test|stop|dc" >&2; exit 2 ;;
+  layout)
+    up
+    [ -d e2e/node_modules ] || (cd e2e && npm ci)
+    # The Playwright image has all three browsers and their system libraries.
+    docker run --rm --network host -v "$PWD/e2e:/e2e" -w /e2e -e HOME=/tmp \
+      "mcr.microsoft.com/playwright:v$(node -p "require('./e2e/node_modules/@playwright/test/package.json').version")-noble" \
+      npx playwright test --project=layout-chromium --project=layout-firefox --project=layout-webkit
+    ;;
+  *) echo "Usage: $0 up|test|layout|stop|dc" >&2; exit 2 ;;
 esac
