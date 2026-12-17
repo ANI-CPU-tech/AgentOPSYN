@@ -451,7 +451,8 @@ def post_slack_answer(self, run_id: str, response_url: str, told: bool = False):
 
 @shared_task(bind=True)
 def post_slack_channel_answer(
-    self, run_id: str, channel: str, thread_ts: str = "", told: bool = False
+    self, run_id: str, channel: str, thread_ts: str = "", slack_user: str = "",
+    told: bool = False,
 ):
     """Post one run's answer in the channel that asked."""
     run = _finished_run(self, run_id, told)
@@ -460,15 +461,17 @@ def post_slack_channel_answer(
     text = _reply_text(
         self, run, told,
         lambda: post_slack_channel_answer.apply_async(
-            (run_id, channel, thread_ts), {"told": True}, countdown=PERMISSION_POLL_SECONDS
+            (run_id, channel, thread_ts, slack_user), {"told": True},
+            countdown=PERMISSION_POLL_SECONDS,
         ),
     )
-    return post_slack_message(channel, text, thread_ts)
+    return post_slack_message(channel, text, thread_ts, slack_user)
 
 
 @shared_task
-def post_slack_message(channel: str, text: str, thread_ts: str = ""):
-    """Post a normal bot message. Used for Events API mentions."""
+def post_slack_message(channel: str, text: str, thread_ts: str = "", slack_user: str = ""):
+    """Post a bot message. With `slack_user`, only that person sees it (4.4):
+    a mention's answer may hold their private tool data."""
     token = getattr(settings, "SLACK_BOT_TOKEN", "")
     if not token:
         logger.warning("SLACK_BOT_TOKEN is not set; cannot answer in Slack.")
@@ -476,9 +479,13 @@ def post_slack_message(channel: str, text: str, thread_ts: str = ""):
     body = {"channel": channel, "text": text[:3000]}
     if thread_ts:
         body["thread_ts"] = thread_ts
+    method = "chat.postMessage"
+    if slack_user:
+        body["user"] = slack_user
+        method = "chat.postEphemeral"
     try:
         response = requests.post(
-            "https://slack.com/api/chat.postMessage",
+            f"https://slack.com/api/{method}",
             json=body,
             headers={"Authorization": f"Bearer {token}"},
             timeout=15,

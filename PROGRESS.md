@@ -76,7 +76,7 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 4.1 | Manage people, passwords, reset | open | | |
 | 4.2 | Duplicate team is a 500; members cannot pick a team | fixed: clear 400; B18: everyone lists teams and picks their own (Settings > Team), only admins create teams or move others; bad team id is a 400 | `accounts.tests.TeamTests` (2) | unit (website: tsc only) |
 | 4.3 | VS Code reads the wrong sources field | fixed in Phase 3: `run.sources`, stopped runs, suggested changes with a website link | `node --check` only | not run in VS Code |
-| 4.4 | Slack: 403/429, help text, channel messages, privacy | open | | |
+| 4.4 | Slack: 403/429/503, help sent to AI, channel chatter, repeats, public replies | fixed: always 200 with our text; hi/help gets help; only mentions and DMs; repeated `event_id` skipped; mention answers are ephemeral to the asker. Not done: a "share" button (needs a Slack interactivity endpoint) | `SlackCommandTests.test_unlinked_person_is_refused` (now 200), `test_hi_gets_help_not_a_question`, `test_only_mentions_and_direct_messages_start_work_once`, `test_event_mention_posts_in_the_thread` | unit; not run in Slack |
 | 4.5 | Alerts text, Datadog payload, test alert | open | | |
 | 4.6 | Edited document kept twice; viewers add knowledge | fixed: one document per name (re-save replaces); engineers and admins only; `GET /api/knowledge/documents/` (with `searchable`), `DELETE /api/knowledge/documents/<id>/`. Documents page on the website still to build | `knowledge.tests.DocumentTests` (2) | unit |
 | 4.7 | Bad input returns 500 | fixed for search (`top_k`), runbook create/edit/search, documents | `DocumentTests.test_bad_input_is_a_400_not_a_500` | unit |
@@ -101,7 +101,7 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 Phases 0, 1 and 2 are committed (session 2 finished Phase 2).
 Full backend suite: 334 pass. OPA 31/31. `tsc`, lint and contrast clean.
 
-Phase 3 committed except 3.8. Phase 4: 4.2, 4.3, 4.6 (API), 4.7, 4.8 committed; 350 tests pass. Next: 4.4 Slack [R], 4.6 documents page, 4.1 members/account, 4.5 alerts text, then Phases 5-7, then 3.8. The original prompt is saved at /tmp/claude-1000/s/422447298059/scratchpad/master_prompt.md (may be cleared; the transcript has it too). The Phase 2 notes below are kept for history.
+Phase 3 committed except 3.8. Phase 4: 4.2, 4.3, 4.6 (API), 4.7, 4.8 committed; 350 tests pass. Next: 4.6 documents page, 4.1 members/account, 4.5 alerts text, then Phases 5-7, then 3.8. The original prompt is saved at /tmp/claude-1000/s/422447298059/scratchpad/master_prompt.md (may be cleared; the transcript has it too). The Phase 2 notes below are kept for history.
 
 1. **2.4 / 2.2 website:** `frontend/src/components/RunView.tsx` `Proposal`:
    use `action.page_result.sent` (now in the API) instead of `paged_at`; when

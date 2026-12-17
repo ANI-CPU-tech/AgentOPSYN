@@ -1,3 +1,4 @@
+import uuid
 import hashlib
 import hmac
 import json
@@ -308,7 +309,9 @@ class SlackCommandTests(TestCase):
         reply = self.post_form(
             {"command": "/opsyn", "text": "help", "user_id": "U999"}
         )
-        self.assertEqual(reply.status_code, 403)
+        # 4.4: Slack replaces any non-200 with its own error, so ours is a 200.
+        self.assertEqual(reply.status_code, 200)
+        self.assertIn("not linked", reply.data["text"])
         self.start.assert_not_called()
 
     def test_bad_signature_cannot_start_work(self):
@@ -378,6 +381,41 @@ class SlackCommandTests(TestCase):
         self.assertEqual(reply.status_code, 200)
         self.start.assert_called_once()
         notify.delay.assert_called_once()
+        # 4.4: the answer goes only to the asker.
+        self.assertEqual(notify.delay.call_args.args[3], "U123")
+
+    def event(self, event, event_id=None):
+        # The dedupe cache may outlive one test run, so ids must be new.
+        event_id = event_id or f"Ev{uuid.uuid4()}"
+        payload = {"type": "event_callback", "event_id": event_id, "event": event}
+        body = json.dumps(payload).encode()
+        stamp = str(int(time.time()))
+        signature = "v0=" + hmac.new(
+            SECRET.encode(), f"v0:{stamp}:".encode() + body, hashlib.sha256
+        ).hexdigest()
+        with mock.patch("integrations.views.post_slack_channel_answer"), \
+                mock.patch("integrations.views.post_slack_message") as said:
+            reply = APIClient().post(
+                f"/api/webhooks/in/{self.endpoint.id}/", body,
+                content_type="application/json",
+                HTTP_X_SLACK_REQUEST_TIMESTAMP=stamp, HTTP_X_SLACK_SIGNATURE=signature,
+            )
+        self.assertEqual(reply.status_code, 200)
+        return said
+
+    def test_hi_gets_help_not_a_question(self):
+        said = self.event({"type": "app_mention", "user": "U123", "text": "<@U0BOT> hi", "channel": "C1", "ts": "1.2"})
+        self.start.assert_not_called()
+        self.assertIn("Ask me what broke", said.delay.call_args.args[1])
+
+    def test_only_mentions_and_direct_messages_start_work_once(self):
+        self.event({"type": "message", "user": "U123", "text": "deploy broke", "channel": "C1", "channel_type": "channel", "ts": "1"})
+        self.start.assert_not_called()
+        dm = {"type": "message", "user": "U123", "text": "why slow?", "channel": "D1", "channel_type": "im", "ts": "2"}
+        same = f"Ev{uuid.uuid4()}"
+        self.event(dm, same)
+        self.event(dm, same)  # Slack sent it twice.
+        self.start.assert_called_once()
 
 
 class SlackReplyTaskTests(TestCase):

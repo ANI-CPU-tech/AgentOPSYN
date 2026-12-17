@@ -2,6 +2,7 @@ import json
 import re
 import secrets
 
+from django.core.cache import cache
 from django.conf import settings
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -20,6 +21,7 @@ from .tasks import (
     normalize_and_embed,
     post_slack_answer,
     post_slack_channel_answer,
+    post_slack_message,
 )
 from .webhooks import verify_signature
 
@@ -63,6 +65,14 @@ def _ingest(source, payload, headers, org, signed=False):
     return Response({"event_id": str(event.id)}, status=status.HTTP_202_ACCEPTED)
 
 
+HELP_WORDS = {"help", "hi", "hello", "hey"}
+HELP_TEXT = (
+    "Ask me what broke, for example: @RunWISE why is checkout slow? "
+    "Mention me in a channel or send me a direct message. Answers to mentions "
+    "are shown only to you."
+)
+
+
 class SignedWebhookView(APIView):
     """Each organization has its own address and secret per provider."""
 
@@ -83,7 +93,9 @@ class SignedWebhookView(APIView):
             return None
         return link.user
 
-    def _start(self, user, text, endpoint, response_url="", channel="", thread_ts=""):
+    def _start(
+        self, user, text, endpoint, response_url="", channel="", thread_ts="", slack_user=""
+    ):
         text = text.replace("\x00", "").strip()
         if not text:
             return Response(
@@ -96,20 +108,19 @@ class SignedWebhookView(APIView):
             text = text[:4000]
         if not llm.is_configured():
             return Response(
+                # 4.4: Slack shows its own error for anything but 200.
                 {"response_type": "ephemeral", "text": "The AI model is not set up."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         try:
             run = runner.start_question(user, text, "slack")
         except (runner.TooBusy, llm.LimitReached) as exc:
             return Response(
                 {"response_type": "ephemeral", "text": str(exc)},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
         if response_url:
             post_slack_answer.delay(str(run.pk), response_url)
         elif channel:
-            post_slack_channel_answer.delay(str(run.pk), channel, thread_ts)
+            post_slack_channel_answer.delay(str(run.pk), channel, thread_ts, slack_user)
         return Response(
             {
                 "response_type": "ephemeral",
@@ -139,7 +150,6 @@ class SignedWebhookView(APIView):
                         "admin to link it on the Connectors page."
                     ),
                 },
-                status=status.HTTP_403_FORBIDDEN,
             )
         return self._start(
             user,
@@ -154,22 +164,36 @@ class SignedWebhookView(APIView):
         if payload.get("type") != "event_callback":
             return Response({"ok": True})
         event = payload.get("event") or {}
-        if event.get("type") not in ("app_mention", "message"):
+        # 4.4: only mentions and direct messages; ordinary channel talk is not a question.
+        direct = event.get("type") == "message" and event.get("channel_type") == "im"
+        if event.get("type") != "app_mention" and not direct:
             return Response({"ok": True})
-        if event.get("bot_id") or event.get("subtype") == "bot_message":
+        if event.get("bot_id") or event.get("subtype"):
             return Response({"ok": True})
-        user = self._slack_user(endpoint, event.get("user"))
+        # Slack can send the same event twice; start the work once.
+        event_id = str(payload.get("event_id") or "")
+        if event_id and not cache.add(f"runwise:slack-event:{endpoint.pk}:{event_id}", 1, 3600):
+            return Response({"ok": True})
+        channel = str(event.get("channel") or "")
+        thread_ts = str(event.get("thread_ts") or event.get("ts") or "")
+        slack_user = str(event.get("user") or "")
+        # A mention in a channel is answered privately to the asker.
+        private = "" if direct else slack_user
+        user = self._slack_user(endpoint, slack_user)
         if user is None:
+            post_slack_message.delay(
+                channel,
+                "Your Slack account is not linked to RunWISE. Ask an admin to link "
+                "it on the Connectors page.",
+                thread_ts, private,
+            )
             return Response({"ok": True})
-        text = MENTION.sub(" ", str(event.get("text") or ""))
-        if not text.strip() or text.strip() in ("help", "hi", "hello"):
-            text = "Say what you need, for example: why is checkout slow?"
+        text = MENTION.sub(" ", str(event.get("text") or "")).strip()
+        if not text or text.lower().strip("!?. ") in HELP_WORDS:
+            post_slack_message.delay(channel, HELP_TEXT, thread_ts, private)
+            return Response({"ok": True})
         self._start(
-            user,
-            text,
-            endpoint,
-            channel=str(event.get("channel") or ""),
-            thread_ts=str(event.get("thread_ts") or event.get("ts") or ""),
+            user, text, endpoint, channel=channel, thread_ts=thread_ts, slack_user=private
         )
         return Response({"ok": True})
 
