@@ -588,9 +588,9 @@
     "semantic_hash": ""
   },
   "PLAN.md": {
-    "mtime": 1797498261.8102202,
-    "seen": 1797498268.9295974,
-    "ast_hash": "bd6f6bcc7a9a1627d7d40445dd713e2a",
+    "mtime": 1797499344.8832586,
+    "seen": 1797499353.5188947,
+    "ast_hash": "703d2173ff81428647705509c1a2a571",
     "semantic_hash": ""
   },
   "docs/API.md": {
@@ -612,15 +612,15 @@
     "semantic_hash": ""
   },
   "docs/DEVELOPMENT.md": {
-    "mtime": 1797495253.8711889,
-    "seen": 1797495267.186098,
-    "ast_hash": "31f041c1c978a2de07f2c22fff8a50fe",
+    "mtime": 1797498749.0951385,
+    "seen": 1797499353.5190008,
+    "ast_hash": "25c7ffcf8ed14a2410e5571449660f26",
     "semantic_hash": ""
   },
   "docs/KNOWN_ISSUES.md": {
-    "mtime": 1797498261.8103886,
-    "seen": 1797498268.9297287,
-    "ast_hash": "6e435e2fdabff0049be19f7d26f95888",
+    "mtime": 1797499330.361814,
+    "seen": 1797499353.5190015,
+    "ast_hash": "666d1d097897e2b44f2202b9e585f700",
     "semantic_hash": ""
   },
   "docs/MCP.md": {
@@ -972,9 +972,9 @@
     "semantic_hash": ""
   },
   "PROGRESS.md": {
-    "mtime": 1797498261.8099873,
-    "seen": 1797498268.9295986,
-    "ast_hash": "a79c9d8a791f67b246adbf36ed9b9cc8",
+    "mtime": 1797499344.8847733,
+    "seen": 1797499353.5188956,
+    "ast_hash": "cb4c40f0515f20fdad9eec5cf7e0c5fa",
     "semantic_hash": ""
   },
   ".github/workflows/deploy.yml": {
@@ -1512,9 +1512,9 @@
     "semantic_hash": ""
   },
   "e2e/playwright.config.ts": {
-    "mtime": 1797492639.961765,
-    "seen": 1797494645.9060214,
-    "ast_hash": "2d11343b9fb70ae9e84be63fea081d51",
+    "mtime": 1797498713.9128714,
+    "seen": 1797499353.5174718,
+    "ast_hash": "405e343ddbcdbcf2fdaa631a422c5fb6",
     "semantic_hash": ""
   },
   "e2e/standins.py": {
@@ -1536,15 +1536,33 @@
     "semantic_hash": ""
   },
   "scripts/e2e.sh": {
-    "mtime": 1797495026.4069679,
-    "seen": 1797495029.2154832,
-    "ast_hash": "cd6a790de835ea95eb2ed9f3aa952fc6",
+    "mtime": 1797498897.9504745,
+    "seen": 1797499353.518719,
+    "ast_hash": "4d55cac24162081d3f0b1b42bf43c1a1",
     "semantic_hash": ""
   },
   "e2e/tests/layout.spec.ts": {
     "mtime": 1797494663.772887,
     "seen": 1797495029.214291,
     "ast_hash": "c76f938510dc853efd809a9c11e41045",
+    "semantic_hash": ""
+  },
+  "docker-compose.https.yml": {
+    "mtime": 1797498731.545196,
+    "seen": 1797499353.517418,
+    "ast_hash": "563dc17aaefc2fb4c15a70d8c12b13d5",
+    "semantic_hash": ""
+  },
+  "e2e/tests/prod.spec.ts": {
+    "mtime": 1797498717.712173,
+    "seen": 1797499353.517529,
+    "ast_hash": "e7338272d0a6dbd22a7f6a203ddf4dff",
+    "semantic_hash": ""
+  },
+  "scripts/prod-check.sh": {
+    "mtime": 1797498700.9778585,
+    "seen": 1797499353.5187376,
+    "ast_hash": "807752383372ae57c758d7638252c564",
     "semantic_hash": ""
   },
   "e2e/package-lock.json": {

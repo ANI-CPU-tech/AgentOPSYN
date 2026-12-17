@@ -141,7 +141,7 @@ Item details and test names are in `PROGRESS.md` (Item table).
 - [x] Phase 4: logout, teams, members and passwords, Slack, alerts and test alert, documents
 - [x] Phase 5: get started, waiting reasons, formatted answers, next steps, live decisions, examples, layout in three browsers
 - [x] Phase 6: health checks, one embedding service, pinned database image, Node 24 and bundled fonts, dead code
-- [ ] 6.5: run `docker-compose.prod.yml` behind a local HTTPS proxy; see the new CI `e2e` job pass on GitHub
+- [x] 6.5: `docker-compose.prod.yml` behind local HTTPS (`scripts/prod-check.sh`) and the CI `e2e` job from a clean clone both pass locally; seeing it pass on GitHub needs a push (owner)
 - [x] Phase 7: 12 end-to-end scenarios pass on the real stack with stand-ins (`scripts/e2e.sh test`)
 - [ ] Phase 7 manual run with real Groq, real bge-m3 and `benchmark_search` (needs the owner)
 

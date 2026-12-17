@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # E2E_PROJECT: another project name gives a separate database (e.g. a clean CI-like run).
-dc() { docker compose -p "${E2E_PROJECT:-runwise-e2e}" -f docker-compose.yml -f docker-compose.e2e.yml "$@"; }
+dc() { docker compose -p "${E2E_PROJECT:-runwise-e2e}" --env-file backend/.env -f docker-compose.yml -f docker-compose.e2e.yml "$@"; }
 
 up() {
   dc up -d --build
