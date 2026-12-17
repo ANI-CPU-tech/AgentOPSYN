@@ -55,16 +55,16 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 1.11 | Lost queue message: document never searchable | fixed | `knowledge.tests.RequeueTests`; Redis has a volume and append-only file | unit |
 | 1.12 | Groq limits: countdown, fewer calls, usage | fixed | `agent.tests.UsageTests`, `WorkerDownTests.test_a_rate_limit_wait_shows_a_countdown` | unit |
 | 2.1 | Change sent three times after a slow reply | fixed | `approvals.tests.HonestResultTests.test_a_lost_reply_is_never_sent_again`, `test_a_lost_reply_counts_when_the_check_shows_it` | unit |
-| 2.2 | Undo refused after a failed check | fixed (backend; website card still says only "failed") | `HonestResultTests.test_undo_is_offered_when_the_check_failed` | unit |
+| 2.2 | Undo refused after a failed check | fixed; card says "The change ran, but the check failed" and offers Undo | `HonestResultTests.test_undo_is_offered_when_the_check_failed` | unit (website: tsc only, not seen in a browser) |
 | 2.3 | Approved action stuck for ever; false "running" | fixed | `HonestResultTests.test_a_lost_approval_message_is_queued_again` | unit |
-| 2.4 | Screen says someone was paged when nobody was | fixed (backend; website text still to change) | `PagingTests.test_missing_paging_is_recorded_not_hidden` | unit |
-| 2.5 | Useful suggestions dropped by the guard | open | | |
-| 2.6 | Unchecked actions become "Fix" runbooks; drafts public | open | | |
-| 2.7 | Similar answer overwrites a published runbook | open | | |
-| 2.8 | Rollback target not shown | open | | |
-| 2.9 | Check holds a worker for 5 minutes | open | | |
-| 2.10 | Run waiting for a change cannot be stopped | open | | |
-| 2.11 | Answer not updated after the change runs | open | | |
+| 2.4 | Screen says someone was paged when nobody was | fixed; card shows `page_result` (sent, or the reason nobody was paged) | `PagingTests.test_missing_paging_is_recorded_not_hidden` | unit (website: tsc only) |
+| 2.5 | Useful suggestions dropped by the guard | fixed (D31): only control characters and instruction-like text block; copied text, links, code blocks and long text become warnings with field and source [Sn] on the card; schema choices, branches, paths, numbers and shas pass; edits keep warnings only for unchanged fields | `agent.tests_guard` (13), `ApprovalTests.test_copied_text_is_shown_with_a_warning_not_dropped` | unit |
+| 2.6 | Unchecked actions become "Fix" runbooks; drafts public | fixed: draft only when the check `passed`; drafts visible only to the author and admins (list, detail, edit, versions) | `runbooks.tests.DraftTests` (2, both failed before) | unit |
+| 2.7 | Similar answer overwrites a published runbook | fixed: a draft "Proposed update" with `parent`; publishing it makes the parent's next version and archives the proposal | `runbooks.tests.RegenerateTests` (2) | unit |
+| 2.8 | Rollback target not shown | fixed: new read-only ops tool `list_deployment_revisions`; a rollback without an integer `revision` is dropped, so the card always shows the target | `ops_mcp.tests...test_rollback_uses_an_earlier_revision_template`, `ApprovalTests.test_rollback_must_name_its_revision` | unit; not run against a cluster |
+| 2.9 | Check holds a worker for 5 minutes | fixed: one read per scheduled `check_action` task (status `waiting`), re-queued by `recover_stuck_actions` if lost | `ApprovalTests.test_check_waits_for_the_rollout_to_finish`, `test_rollout_that_never_finishes_...`, `test_lost_check_message_is_scheduled_again` | unit |
+| 2.10 | Run waiting for a change cannot be stopped | fixed: Stop rejects pending changes ("The person stopped the run.", audited) and ends the run; Stop button shown while a change waits | `ApprovalTests.test_stop_while_waiting_for_a_change_decision` (409 before) | unit |
+| 2.11 | Answer not updated after the change runs | fixed: a **Result** list is added to the answer after people decide | `ResultLineTests`, `ApprovalTests.test_wait_survives_a_restart_and_reject_finishes_it` | unit |
 | 3.1 | Tools without a read-only label are invisible | open | | |
 | 3.2 | Bulk tool review | open | | |
 | 3.3 | New connectors have no tools until "Load tools" | open | | |
@@ -98,10 +98,10 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 
 ### Continue from here (2026-12-17, end of session 1)
 
-Phases 0 and 1 are committed. Phase 2 is half done (2.1 to 2.4 backend).
-Full backend suite: 320 pass. `tsc` and lint clean at the Phase 1 commit.
+Phases 0, 1 and 2 are committed (session 2 finished Phase 2).
+Full backend suite: 334 pass. OPA 31/31. `tsc`, lint and contrast clean.
 
-Next, in order:
+Next: Phase 3 (item 3.1 onward). The Phase 2 notes below are kept for history.
 
 1. **2.4 / 2.2 website:** `frontend/src/components/RunView.tsx` `Proposal`:
    use `action.page_result.sent` (now in the API) instead of `paged_at`; when

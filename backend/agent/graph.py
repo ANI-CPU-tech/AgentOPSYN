@@ -942,7 +942,20 @@ def risk_check(state: State):
         if decision != "needs_approval":
             notes.append(f"A suggested change ({tool.name}) was dropped: {reason}")
             continue
-        unsafe = screen_arguments(item["arguments"], state["findings"], run.input_text)
+        # 2.8: a rollback must name its target, so the approver sees where it goes.
+        revision = item["arguments"].get("revision")
+        if tool.name == "rollback_deployment" and (
+            not isinstance(revision, int) or isinstance(revision, bool)
+        ):
+            notes.append(
+                "A suggested rollback was dropped: it must name the revision to go "
+                "back to. list_deployment_revisions shows them."
+            )
+            continue
+        # D31: block instruction-like text; show copied text to the approver.
+        unsafe, warnings = screen_arguments(
+            item["arguments"], state["findings"], run.input_text, tool.input_schema
+        )
         if unsafe:
             notes.append(f"A suggested change ({tool.name}) was dropped: {unsafe}")
             continue
@@ -956,6 +969,7 @@ def risk_check(state: State):
             # The approval is only for this exact version of the tool.
             "fingerprint": tool.fingerprint,
             "arguments": item["arguments"],
+            "warnings": warnings,
         }
         action, created = AgentAction.objects.get_or_create(
             run=run,
@@ -1085,9 +1099,33 @@ def answer(state: State):
     return {}
 
 
+def _outcome(action):
+    tool = (action.payload or {}).get("tool", action.action_type)
+    check = (action.verification or {}).get("status")
+    undo = " Undo is available." if action.undo_status == "available" else ""
+    if action.status == "executed":
+        checked = "the check passed" if check == "passed" else "no check was available"
+        return f"`{tool}` ran and {checked}.{undo}"
+    if action.status == "failed" and action.executed_at:
+        return f"`{tool}` ran, but the check failed.{undo}"
+    if action.status == "failed":
+        return f"`{tool}` did not run: it failed."
+    if action.status == "rejected":
+        reason = action.rejection_reason or "No reason given."
+        return f"`{tool}` was rejected and did not run. Reason: {reason}"
+    if action.status in ("undone", "undo_failed"):
+        return f"`{tool}` ran and was then {'undone' if action.status == 'undone' else 'not undone: the undo failed'}."
+    return f"`{tool}` is still running. Its card shows the result."
+
+
 def approval(state: State):
-    """Waits for a person. Stage 3 adds running approved changes."""
+    """Waits for a person, then adds what happened to each change (2.11)."""
     interrupt("waiting for a person")
+    run = AgentRun.objects.get(pk=state["run_id"])
+    lines = [_outcome(a) for a in run.actions.order_by("position")]
+    if lines and "\n\n**Result**\n\n" not in (run.answer or ""):
+        result = "\n\n**Result**\n\n" + "\n".join(f"- {line}" for line in lines)
+        AgentRun.objects.filter(pk=run.pk).update(answer=(run.answer or "") + result)
     return {}
 
 

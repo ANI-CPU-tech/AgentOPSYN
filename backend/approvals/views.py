@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import IsAdmin, IsAdminOrEngineer
 from agent import runner
+from agent.guard import keep_unchanged
 from gateway import service
 from gateway.errors import GatewayError
 from gateway.models import McpTool
@@ -191,10 +192,17 @@ class ActionDetailView(APIView):
 
             # The risk is decided by the tool's reviewed tier, not by the editor.
             risk_level, tier = _risk_for(tool)
+            old_payload = action.payload or {}
             action.payload = {
-                **(action.payload or {}),
+                **old_payload,
                 "arguments": new_arguments,
                 "risk_tier": tier,
+                # D31: a warning stays only while its field keeps the copied value.
+                "warnings": keep_unchanged(
+                    old_payload.get("warnings"),
+                    old_payload.get("arguments") or {},
+                    new_arguments,
+                ),
             }
             action.risk_level = risk_level
             action.impact_summary = (

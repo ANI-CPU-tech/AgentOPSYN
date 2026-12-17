@@ -203,6 +203,9 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
           {shown.map((item) => {
             const status = item.run ? RUN_STATUS[item.run.status] : null;
             const working = isActive(item.run);
+            // 2.10: a run waiting for a change decision can be stopped too.
+            const stoppable =
+              working || (item.run?.status === "waiting_approval" && Boolean(item.run.actions?.some((a) => a.status === "pending")));
             return (
               <li key={item.id} className="space-y-3">
                 <div className="flex justify-end">
@@ -222,7 +225,7 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
                       </Badge>
                     )}
                     <span className="ml-auto flex flex-wrap gap-2">
-                      {working && (
+                      {stoppable && (
                         <button type="button" onClick={() => stop(item.id)} className={buttonClass("secondary", "sm")}>
                           <StopIcon /> Stop
                         </button>

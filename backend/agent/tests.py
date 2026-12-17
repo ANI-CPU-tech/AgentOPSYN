@@ -436,8 +436,28 @@ class ApprovalTests(AgentTestCase):
         self.queue.assert_called_once_with(run.pk)
         self.assertEqual(self.api(self.admin).post(path).status_code, 400)
         self.run_with(run)
-        self.assertEqual((run.status, run.answer), ("done", "I suggest it."))
+        # 2.11: the answer says what happened to the change.
+        self.assertEqual(
+            (run.status, run.answer),
+            ("done", "I suggest it.\n\n**Result**\n\n- `delete_all` was rejected and did not run. Reason: No reason provided."),
+        )
         self.assertEqual(self.saved_rows(run), 0)
+        self.assertEqual(self.provider.calls, [])
+
+    def test_stop_while_waiting_for_a_change_decision(self):
+        # 2.10: Stop used to do nothing while a change waited for approval.
+        run = self.wait_for_approval()
+        self.queue.reset_mock()
+        reply = self.api(self.admin).post(f"/api/query/{run.query_log_id}/cancel/")
+        self.assertEqual(reply.status_code, 204)
+        action = run.actions.get()
+        self.assertEqual(
+            (action.status, action.rejection_reason),
+            ("rejected", "The person stopped the run."),
+        )
+        self.queue.assert_called_once_with(run.pk)
+        self.run_with(run)
+        self.assertEqual(run.status, "cancelled")
         self.assertEqual(self.provider.calls, [])
 
     def test_viewer_cannot_reject(self):
@@ -461,6 +481,35 @@ class ApprovalTests(AgentTestCase):
         run = self.ask("Delete", replies=[CHANGE, said("DONE"), said("", DELETE), said("ok")])
         self.assertEqual((run.status, run.actions.count()), ("done", 0))
         self.assertIn("dropped", run.notice)
+
+    def test_copied_text_is_shown_with_a_warning_not_dropped(self):
+        # 2.5 (D31): before, any copied free text dropped the whole suggestion.
+        tool, danger = self.with_delete_tool()
+        McpTool.objects.filter(pk=danger.pk).update(
+            input_schema={"type": "object", "properties": {"title": {"type": "string"}}}
+        )
+        self.knowledge = [
+            {"content": "Checkout pods restart after the 2.3 release", "similarity": 0.9, "event_id": None}
+        ]
+        copied = ("Fake_delete_all", {"title": "Checkout pods restart after the 2.3 release"})
+        run = self.ask("Delete", replies=[CHANGE, said("DONE"), said("", copied), said("ok")])
+        self.assertEqual(run.status, "waiting_approval", run.notice)
+        warnings = run.actions.get().payload["warnings"]
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual((warnings[0]["field"], warnings[0]["source"]), ("title", "S1"))
+        data = self.api(self.admin).get(f"/api/query/{run.query_log_id}/").data
+        self.assertEqual(data["run"]["actions"][0]["warnings"][0]["source"], "S1")
+
+    def test_rollback_must_name_its_revision(self):
+        tool, danger = self.with_delete_tool()
+        McpTool.objects.filter(pk=danger.pk).update(
+            name="rollback_deployment",
+            input_schema={"type": "object", "properties": {"revision": {"type": "integer"}}},
+        )
+        loose = ("Fake_rollback_deployment", {})
+        run = self.ask("Roll back", replies=[CHANGE, said("DONE"), said("", loose), said("ok")])
+        self.assertEqual((run.status, run.actions.count()), ("done", 0), run.notice)
+        self.assertIn("must name the revision", run.notice)
 
     def test_change_the_policy_blocks_is_never_suggested(self):
         self.with_delete_tool()
@@ -1647,3 +1696,25 @@ class UsageTests(AgentTestCase):
     def test_no_tools_means_one_ai_call(self):
         self.ask(replies=[said("General answer.")])
         self.assertEqual(self.model.call_count, 1)
+
+
+class ResultLineTests(TestCase):
+    def test_each_outcome_is_said_plainly(self):
+        from django.utils import timezone
+
+        from agent.graph import _outcome
+        from approvals.models import AgentAction
+
+        def line(**fields):
+            return _outcome(AgentAction(payload={"tool": "restart"}, **fields))
+
+        self.assertEqual(
+            line(status="executed", verification={"status": "passed"}, undo_status="available"),
+            "`restart` ran and the check passed. Undo is available.",
+        )
+        self.assertEqual(
+            line(status="failed", executed_at=timezone.now(), undo_status="available"),
+            "`restart` ran, but the check failed. Undo is available.",
+        )
+        self.assertEqual(line(status="failed"), "`restart` did not run: it failed.")
+        self.assertIn("still running", line(status="executing"))

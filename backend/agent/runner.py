@@ -11,6 +11,7 @@ os.environ.setdefault("LANGGRAPH_STRICT_MSGPACK", "true")
 
 from django.conf import settings  # noqa: E402
 from django.db import connection, transaction  # noqa: E402
+from django.db.models import Q  # noqa: E402
 from django.utils import timezone  # noqa: E402
 
 from . import heartbeat  # noqa: E402
@@ -215,16 +216,29 @@ def cancel(run) -> bool:
         cancel_requested=True
     ):
         return True
-    # A run waiting for tool permission in the chat can be stopped too.
-    waiting = AgentRun.objects.filter(
-        pk=run.pk, status="waiting_approval", tool_requests__status="pending"
-    )
-    if AgentRun.objects.filter(pk__in=waiting.values("pk")).update(
-        cancel_requested=True
-    ):
-        enqueue(run.pk)
-        return True
-    return False
+    # A run waiting for a person (tool permission or a change) can be stopped
+    # too (2.10). Changes already approved keep running; pending ones are refused.
+    with transaction.atomic():
+        waiting = AgentRun.objects.filter(pk=run.pk, status="waiting_approval").filter(
+            Q(tool_requests__status="pending") | Q(actions__status="pending")
+        )
+        if not AgentRun.objects.filter(pk__in=waiting.values("pk")).update(
+            cancel_requested=True
+        ):
+            return False
+        from approvals.models import AuditLog
+
+        for action in run.actions.select_for_update().filter(status="pending"):
+            action.status = "rejected"
+            action.rejection_reason = "The person stopped the run."
+            action.save(update_fields=["status", "rejection_reason", "updated_at"])
+            AuditLog.objects.create(
+                action=action, org_id=action.org_id, actor=run.user,
+                event="rejected", detail=action.rejection_reason,
+                snapshot={"status": action.status, "payload": action.payload},
+            )
+    enqueue(run.pk)
+    return True
 
 
 QUEUE_TIMEOUT_ERROR = (

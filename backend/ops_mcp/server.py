@@ -55,6 +55,18 @@ def get_deployment_status(service: str, namespace: str = "default") -> dict:
 
 @server.tool(
     description=(
+        "List a Kubernetes deployment's current revision and the earlier "
+        "revisions (with their images) that a rollback can go back to. "
+        "Changes nothing."
+    ),
+    annotations=READ_ONLY,
+)
+def list_deployment_revisions(service: str, namespace: str = "default") -> dict:
+    return _safe(actions.list_deployment_revisions, service, namespace)
+
+
+@server.tool(
+    description=(
         "Restart a Kubernetes deployment with a rolling update. Causes brief "
         "downtime while pods are replaced."
     ),

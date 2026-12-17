@@ -208,18 +208,19 @@ def _verify(action, actor, tool):
         }
         wanted = (payload.get("arguments") or {}).get("replicas")
         seconds = int(getattr(settings, "ACTION_VERIFY_SECONDS", 300))
-        interval = max(1, int(getattr(settings, "ACTION_VERIFY_INTERVAL_SECONDS", 10)))
-        deadline = time.monotonic() + seconds
-        while True:
-            actual = _call_check(actor, state_tool, arguments)
-            if not isinstance(actual, dict):
-                return {"status": "not_checked", "detail": actual}
-            passed, final = _deployment_check(name, actual, wanted)
-            if passed or final or time.monotonic() + interval > deadline:
-                break
-            # A rollout takes time; reading the state at once proves nothing.
-            time.sleep(interval)
-        return {"status": "passed" if passed else "failed", "detail": actual}
+        interval = _check_interval()
+        earlier = action.verification or {}
+        started = earlier.get("started") if earlier.get("status") == "waiting" else None
+        started = started or time.time()
+        actual = _call_check(actor, state_tool, arguments)
+        if not isinstance(actual, dict):
+            return {"status": "not_checked", "detail": actual}
+        passed, final = _deployment_check(name, actual, wanted)
+        if passed or final or time.time() + interval > started + seconds:
+            return {"status": "passed" if passed else "failed", "detail": actual}
+        # A rollout takes time; reading the state at once proves nothing. Read
+        # again later from a scheduled task instead of holding a worker (2.9).
+        return {"status": "waiting", "detail": actual, "started": started}
 
     return {"status": "not_checked", "detail": "No check is configured."}
 
@@ -363,6 +364,8 @@ def execute_action(action, actor=None) -> dict:
         )
         action.refresh_from_db()
         verification = _verify(action, user, tool)
+        if verification.get("status") == "waiting":
+            return _check_later(action, verification)
         if verification.get("status") == "failed":
             AgentAction.objects.filter(pk=action.pk).update(verification=verification)
             raise CheckFailed("The change ran, but the check failed.")
@@ -379,6 +382,60 @@ def execute_action(action, actor=None) -> dict:
         return _fail(action, "Something went wrong while running the action.", retry=True)
 
     return _succeeded(action, user, verification)
+
+
+def _check_interval():
+    return max(1, int(getattr(settings, "ACTION_VERIFY_INTERVAL_SECONDS", 10)))
+
+
+def _check_later(action, verification):
+    AgentAction.objects.filter(pk=action.pk).update(
+        verification=verification, updated_at=_now()
+    )
+    check_action.apply_async((str(action.pk),), countdown=_check_interval())
+    return {"success": False, "waiting": True, "result": {}, "error": "", "retry": False}
+
+
+@shared_task(ignore_result=True)
+def check_action(action_id):
+    """Read the state again after a change whose rollout was still going (2.9)."""
+    action = AgentAction.objects.filter(
+        pk=action_id, status="executing", verification__status="waiting"
+    ).first()
+    if action is None:
+        return
+    lost_reply = action.verification.get("after_lost_reply", "")
+    user, tool = _actor(action), _tool(action)
+    try:
+        if user is None or tool is None:
+            raise CheckFailed("The change ran, but the check could not run.")
+        verification = _verify(action, user, tool)
+        if verification.get("status") == "waiting":
+            verification["after_lost_reply"] = lost_reply
+            _check_later(action, verification)
+            return
+        if verification.get("status") != "passed" and lost_reply:
+            raise CheckFailed(
+                f"{lost_reply} RunWISE did not send it again. Check the outside "
+                "system before trying again."
+            )
+        if verification.get("status") == "failed":
+            AgentAction.objects.filter(pk=action.pk).update(verification=verification)
+            raise CheckFailed("The change ran, but the check failed.")
+    except CheckFailed as exc:
+        message = str(exc)
+    except Exception:
+        logger.exception("Check for action %s failed", action.pk)
+        message = "The change ran, but the check could not finish."
+    else:
+        if action.executed_at is None:
+            AgentAction.objects.filter(pk=action.pk).update(executed_at=_now())
+            action.refresh_from_db()
+        _succeeded(action, user, verification)
+        return
+    _fail(action, message)
+    action.refresh_from_db()
+    _final_failure(action, message)
 
 
 def _as_result(result):
@@ -402,6 +459,9 @@ def _unknown_result(action, user, tool, message):
     except Exception:
         logger.exception("Could not check action %s after a lost reply", action.pk)
         verification = {"status": "not_checked"}
+    if verification.get("status") == "waiting":
+        verification["after_lost_reply"] = message
+        return _check_later(action, verification)
     if verification.get("status") == "passed":
         AgentAction.objects.filter(pk=action.pk).update(
             executed_at=_now(), updated_at=_now()
@@ -481,7 +541,7 @@ def run_action(action_id):
         result = execute_action(action)
         if result["success"]:
             return
-        if result.get("duplicate"):
+        if result.get("duplicate") or result.get("waiting"):
             return
         action.refresh_from_db()
         if not result.get("retry") or attempt + 1 >= attempts:
@@ -526,9 +586,19 @@ def recover_stuck_actions():
             run_action.delay(str(pk))
         except Exception:
             logger.exception("Could not queue approved action %s again", pk)
+    # A scheduled re-check whose queue message was lost is scheduled again.
+    quiet = _now() - timedelta(seconds=_check_interval() * 3 + 60)
+    waiting = AgentAction.objects.filter(
+        status="executing", verification__status="waiting", updated_at__lt=quiet
+    )
+    for pk in waiting.values_list("pk", flat=True)[:100]:
+        try:
+            check_action.delay(str(pk))
+        except Exception:
+            logger.exception("Could not queue the check for action %s again", pk)
     stuck = AgentAction.objects.filter(
         status="executing", execution_started_at__lt=cutoff
-    )
+    ).exclude(verification__status="waiting", updated_at__gte=quiet)
     for action in stuck[:100]:
         changed = AgentAction.objects.filter(
             pk=action.pk, status="executing"

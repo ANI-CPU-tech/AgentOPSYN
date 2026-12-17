@@ -21,7 +21,11 @@ def generate_runbook(self, query_log_id: str):
 
         query_log = QueryLog.objects.get(id=query_log_id)
         org = query_log.org
-        existing_runbook = Runbook.objects.filter(query_log=query_log).first()
+        # A draft from this question is revised; otherwise the published one.
+        existing_runbook = (
+            Runbook.objects.filter(query_log=query_log, status="draft").first()
+            or Runbook.objects.filter(query_log=query_log, is_archived=False).first()
+        )
         prompt = build_runbook_prompt_from_query(query_log)
         # Generate runbook content via Llama 3
         content = generate_runbook_content(org.id, prompt)
@@ -36,24 +40,29 @@ def generate_runbook(self, query_log_id: str):
         # Duplicate detection
         duplicate = find_duplicate(content, str(org.id))
 
-        if duplicate and not existing_runbook:
-            # Merge — update the existing duplicate instead of creating new.
-            logger.info("Near-duplicate detected — merging with runbook %s", duplicate.id)
-            from . import services
+        target = existing_runbook or duplicate
+        from . import services
 
+        if target is not None and target.status == "draft" and (
+            target.query_log_id == query_log.id
+        ):
+            # Only this question's own unreviewed draft is rewritten in place.
             runbook = services.update_runbook(
-                duplicate,
-                content=content,
-                note="Near-duplicate merged",
+                target, content=content, note="Draft regenerated"
             )
-        elif existing_runbook:
-            # New version of existing runbook.
-            from . import services
-
-            runbook = services.update_runbook(
-                existing_runbook,
+        elif target is not None and target.status == "published":
+            # 2.7: never overwrite reviewed text. Propose the change as a draft;
+            # publishing it makes it the next version of the original.
+            logger.info("Proposing an update to runbook %s", target.id)
+            runbook = Runbook.objects.create(
+                query_log=query_log,
+                org=org,
+                parent=target,
+                title=f"Proposed update: {target.title}"[:500],
                 content=content,
-                note="Runbook regenerated from the same question",
+                status="draft",
+                created_by=query_log.user,
+                similarity_hash=content_hash,
             )
         else:
             # Brand new runbook. A person publishes it after review, so an AI

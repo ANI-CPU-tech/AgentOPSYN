@@ -1,36 +1,36 @@
-# Graph Report - AgentOPSYN  (2026-12-14)
+# Graph Report - AgentOPSYN  (2026-12-17)
 
 ## Corpus Check
-- 231 files · ~87,746 words
+- 233 files · ~96,309 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 12 file(s) not represented in the graph (top: (none) 6, .rego 2, .example 1)
 
 ## Summary
-- 2498 nodes · 6150 edges · 151 communities (108 shown, 43 thin omitted)
-- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 456 edges (avg confidence: 0.94)
+- 2683 nodes · 6502 edges · 164 communities (117 shown, 47 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 378 edges (avg confidence: 0.94)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `38fe955d`
+- Built from commit: `add729d6`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - with
 - agent/views.py
-- agent/tests.py
+- runner.py
 - ChatToolPermissionTests
 - db
 - BaseAdapter
 - .ask
-- Runbook
+- User
 - AgentOPSYN
-- buttonClass
+- Notice
 - package.json
 - UserManager
 - django_apps
 - compilerOptions
-- Notice
+- RunView.tsx
 - .ready_tool
 - Progress
 - service.py
@@ -49,10 +49,10 @@
 - retriever.py
 - CLAUDE.md
 - agent/tests.py
-- TitleLookupTests
+- RepoNameTests
 - llm.py
 - ci.yml
-- net.py
+- fake_provider.py
 - AccountTests
 - server.py
 - icons.tsx
@@ -61,10 +61,10 @@
 - copilot-instructions.md
 - LearnTests
 - accounts/views.py
-- APIKey
-- UserSerializer
+- record
+- agent/tests.py
 - graph.py
-- _now
+- check_action
 - executor.py
 - client.py
 - dashboard/page.tsx
@@ -79,32 +79,33 @@
 - web
 - scheduler
 - worker
-- ServerCard.tsx
+- WebhookTests
 - LlmTests
-- healthcheck
-- runbooks/tasks.py
-- opa
+- redis
+- IsAdmin
+- time
 - audit_anchor.py
 - actions.py
 - vscode-extension/package.json
-- AgentTestCase
+- .api
 - frontend/AGENTS.md
 - lock.sh
-- WebhookEndpoint
+- SlackCommandTests
 - integrations/views.py
 - SignInTests
 - AlertTests
-- Invite
+- benchmark_search.py
 - Operations
-- screen_arguments
+- GuardTests
 - django_db
 - Scene.tsx
 - EmbeddingTaskTests
+- backend/views.py
 - alerts/page.tsx
 - IdentifyTests
 - execute
 - agent
-- observability.py
+- guard.py
 - integrations/tasks.py
 - scheduler
 - env
@@ -115,12 +116,12 @@
 - with
 - extension.js
 - backend
-- Event
-- _look_up_names
+- knowledge/tasks.py
+- investigate
 - FakeProvider
 - TitleLookupTests
-- api.ts
-- AgentAction
+- compact_schema
+- AgentActionSerializer
 - services
 - integrations/tests.py
 - agent
@@ -134,54 +135,67 @@
 - check-contrast.mjs
 - worker
 - steps
-- Team
+- Integration
 - HealthTests
-- APIKeySerializer
+- hybrid_search
 - Slack app
-- RegisterSerializer
+- runbooks/page.tsx
 - KubernetesTests
 - verify_restore.sh
 - AgentOPSYN for VS Code
 - backup.sh
 - restore.sh
 - execute_action
-- AuditLog
-- errors.py
-- HasCustomHeader
+- approvals/models.py
+- PolicyClientTests
+- knowledge/views.py
 - AllowlistTests
 - ManualIngestTests
-- APIView
-- result_text
-- create_draft_from_action
+- TestCase
+- SmallTextTests
+- backup
+- .put
+- HybridSearchTests
+- HonestResultTests
+- heartbeat.py
+- EvidenceFitTests
+- encrypt_credential
+- call_tool
+- _slack_answer_text
+- AuditLogSerializer
+- _GuardedBackend
+- catalog.py
+- _TokenRejected
+- _begin
 
 ## God Nodes (most connected - your core abstractions)
-1. `User` - 57 edges
-2. `Organization` - 56 edges
-3. `McpTool` - 51 edges
-4. `Notice()` - 50 edges
-5. `said()` - 48 edges
-6. `buttonClass()` - 46 edges
-7. `GatewayError` - 43 edges
-8. `errorText()` - 43 edges
-9. `AgentRun` - 40 edges
-10. `api()` - 35 edges
+1. `said()` - 58 edges
+2. `Notice()` - 51 edges
+3. `User` - 48 edges
+4. `AgentRun` - 46 edges
+5. `Organization` - 46 edges
+6. `errorText()` - 43 edges
+7. `buttonClass()` - 37 edges
+8. `GatewayError` - 35 edges
+9. `api()` - 35 edges
+10. `Spinner()` - 31 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Checked on 2026-12-09 (Docker, owner's machine)` --references--> `ChatToolPermissionTests`  [INFERRED]
-  PROGRESS.md → backend/agent/tests.py
 - `Code map` --references--> `_read()`  [INFERRED]
   AGENTS.md → backend/agent/graph.py
-- `Open` --references--> `undo_problem()`  [INFERRED]
-  docs/KNOWN_ISSUES.md → backend/gateway/service.py
-- `Accepted limits` --references--> `choose()`  [INFERRED]
-  docs/KNOWN_ISSUES.md → backend/agent/tools.py
-- `Accepted limits` --references--> `Integration`  [INFERRED]
-  docs/KNOWN_ISSUES.md → backend/integrations/models.py
+- `Checked on 2026-12-09 (Docker, owner's machine)` --references--> `ChatToolPermissionTests`  [INFERRED]
+  PROGRESS.md → backend/agent/tests.py
+- `Fixed on 2026-12-09` --references--> `_look_up_names()`  [INFERRED]
+  docs/KNOWN_ISSUES.md → backend/agent/graph.py
+- `Fixed on 2026-12-09` --references--> `_title_lookup()`  [INFERRED]
+  docs/KNOWN_ISSUES.md → backend/agent/graph.py
+- `Fixed on 2026-12-09` --references--> `_with_searches()`  [INFERRED]
+  docs/KNOWN_ISSUES.md → backend/agent/graph.py
 
 ## Import Cycles
-- 2-file cycle: `backend/backend/__init__.py -> backend/backend/celery.py -> backend/backend/__init__.py`
+- None detected.
 
-## Communities (151 total, 43 thin omitted)
+## Communities (164 total, 47 thin omitted)
 
 ### Community 0 - "with"
 Cohesion: 0.05
@@ -189,35 +203,35 @@ Nodes (46): environment, if, needs, runs-on, steps, env, REGISTRY, build_args (+
 
 ### Community 1 - "agent/views.py"
 Cohesion: 0.07
-Nodes (20): AgentRunSerializer, Meta, QueryLogSerializer, Meta, RunActionSerializer, RunSummarySerializer, Meta, ToolRequestSerializer (+12 more)
+Nodes (24): is_alert(), is_configured(), AgentRun, Meta, QueryLog, AgentRunSerializer, Meta, QueryLogSerializer (+16 more)
 
-### Community 2 - "agent/tests.py"
-Cohesion: 0.07
-Nodes (17): User, Migration, AgentRun, Meta, QueryLog, RunStep, Meta, ToolRequest (+9 more)
+### Community 2 - "runner.py"
+Cohesion: 0.09
+Nodes (18): Migration, RunStep, Meta, cancel(), _checkpointer(), create_tables(), enqueue(), execute() (+10 more)
 
 ### Community 4 - "db"
 Cohesion: 0.20
 Nodes (10): container_name, environment, image, ports, restart, volumes, POSTGRES_DB, POSTGRES_PASSWORD (+2 more)
 
 ### Community 5 - "BaseAdapter"
-Cohesion: 0.07
-Nodes (8): BaseAdapter, DatadogAdapter, GitHubAdapter, JiraAdapter, NotionAdapter, SlackAdapter, chunk_text(), simple_token_count()
+Cohesion: 0.09
+Nodes (6): BaseAdapter, DatadogAdapter, GitHubAdapter, JiraAdapter, NotionAdapter, SlackAdapter
 
 ### Community 6 - ".ask"
-Cohesion: 0.13
-Nodes (4): LimitReached, InjectionTests, QuestionTests, said()
+Cohesion: 0.10
+Nodes (4): ConversationTests, InjectionTests, QuestionTests, said()
 
-### Community 7 - "Runbook"
-Cohesion: 0.11
-Nodes (17): IsAdmin, IsAdminOrEngineer, Runbook, Meta, RunbookVersion, Meta, RunbookSerializer, Meta (+9 more)
+### Community 7 - "User"
+Cohesion: 0.08
+Nodes (16): Organization, User, Runbook, Meta, RunbookVersion, Meta, RunbookSerializer, Meta (+8 more)
 
 ### Community 8 - "AgentOPSYN"
 Cohesion: 0.22
 Nodes (9): Connect tools (MCP), Contribution, Notes, Project docs, RunWISE, Slack and VS Code, Start, Status (+1 more)
 
-### Community 9 - "buttonClass"
-Cohesion: 0.21
-Nodes (22): ConnectorCallbackPage(), ConnectorsPage(), Runbook, RunbookPage(), Version, FILTERS, Runbook, RunbooksPage() (+14 more)
+### Community 9 - "Notice"
+Cohesion: 0.18
+Nodes (35): ConnectorCallbackPage(), ConnectorsPage(), PageError(), Runbook, RunbookPage(), Version, RunbooksPage(), RegisterPage() (+27 more)
 
 ### Community 10 - "package.json"
 Cohesion: 0.05
@@ -231,21 +245,25 @@ Nodes (7): AccountsConfig, AgentConfig, ApprovalsConfig, GatewayConfig, Integrat
 Cohesion: 0.11
 Nodes (18): compilerOptions, allowJs, esModuleInterop, incremental, isolatedModules, jsx, lib, module (+10 more)
 
-### Community 14 - "Notice"
-Cohesion: 0.16
-Nodes (24): ApprovalsPage(), asRunAction(), QueuedAction, PageError(), ToolRow(), AlertIcon, InfoIcon, RefreshIcon (+16 more)
+### Community 14 - "RunView.tsx"
+Cohesion: 0.10
+Nodes (35): Question, AgentChat(), chatOf(), EXAMPLES, Item, merge(), BookIcon, ExternalIcon (+27 more)
+
+### Community 15 - ".ready_tool"
+Cohesion: 0.12
+Nodes (4): PolicyUnavailable, decide(), PermissionTests, ToolCallTests
 
 ### Community 16 - "Progress"
-Cohesion: 0.17
-Nodes (12): Checked on 2026-12-08 (Docker, owner's machine), Checked on 2026-12-09 (Docker, owner's machine), Checked on 2026-12-13 (Docker, owner's machine), Continue from here, Keep this file true, Open questions, Progress, What is not tested yet (+4 more)
+Cohesion: 0.14
+Nodes (14): Checked on 2026-12-08 (Docker, owner's machine), Checked on 2026-12-09 (Docker, owner's machine), Checked on 2026-12-13 (Docker, owner's machine), Continue from here, End-to-end fix (branch `fix/end-to-end`, started 2026-12-17), Keep this file true, Open questions, Phase 0 results (+6 more)
 
 ### Community 17 - "service.py"
-Cohesion: 0.08
-Nodes (17): span(), NeedsApproval, NotAllowed, mark_needs_sign_in(), approval_problem(), call_tool(), log(), can_ask() (+9 more)
+Cohesion: 0.10
+Nodes (12): NotAllowed, ToolGrant, Meta, mark_needs_sign_in(), check_tool(), count_tools(), fingerprint(), review_tool() (+4 more)
 
 ### Community 18 - "gateway/views.py"
-Cohesion: 0.05
-Nodes (30): record(), anchor(), redact(), as_list(), Connector, NeedsSignIn, AuditEntrySerializer, Meta (+22 more)
+Cohesion: 0.08
+Nodes (29): UsableTool, Command, McpServer, Meta, McpTool, Meta, AuditEntrySerializer, Meta (+21 more)
 
 ### Community 19 - "frontend/README.md"
 Cohesion: 0.50
@@ -281,111 +299,111 @@ Nodes (3): API, MCP gateway, Gemini CLI
 
 ### Community 35 - "Decisions"
 Cohesion: 0.29
-Nodes (6): Adding a decision, Conflicts in the diagram, Decided by the owner, Decisions, Open questions, Set by the builder, for owner review
+Nodes (6): Adding a decision, Conflicts in the diagram, Decided by the owner, Decisions, Open questions, Set by the builder, approved by the owner on 2026-12-17 (D36)
 
 ### Community 36 - "Development"
 Cohesion: 0.33
 Nodes (6): Checks, Common problems, Daily commands, Development, First setup, Settings
 
 ### Community 37 - "retriever.py"
-Cohesion: 0.08
-Nodes (18): score(), Command, hybrid(), keyword(), cosine_similarity(), hybrid_search(), _keyword_candidates(), keyword_search() (+10 more)
+Cohesion: 0.21
+Nodes (9): cosine_similarity(), _keyword_candidates(), keyword_search(), mmr_rerank(), _row(), _runbook_filter(), shannon_entropy(), _vector() (+1 more)
 
 ### Community 39 - "agent/tests.py"
-Cohesion: 0.07
-Nodes (19): Migration, Migration, Migration, Migration, Migration, Migration, Migration, Migration (+11 more)
-
-### Community 40 - "TitleLookupTests"
-Cohesion: 0.27
-Nodes (3): RepoNameTests, TitleLookupRunTests, read()
+Cohesion: 0.08
+Nodes (22): Migration, Migration, Migration, Migration, Migration, Migration, Migration, Migration (+14 more)
 
 ### Community 41 - "llm.py"
-Cohesion: 0.16
-Nodes (13): AgentStop, check_org_limits(), _check_run_limits(), complete(), _error_code(), is_configured(), _litellm(), _refusal() (+5 more)
+Cohesion: 0.13
+Nodes (14): AgentStop, check_org_limits(), _check_run_limits(), complete(), _error_code(), LimitReached, _litellm(), _refusal() (+6 more)
 
 ### Community 42 - "ci.yml"
 Cohesion: 0.18
 Nodes (10): runs-on, jobs, containers, name, on, pull_request, push, permissions (+2 more)
 
-### Community 43 - "net.py"
-Cohesion: 0.07
-Nodes (7): _GuardedBackend, GuardedTransport, _is_dev_host(), is_public_ip(), _LimitedStream, make_client(), UnsafeAddress
+### Community 43 - "fake_provider.py"
+Cohesion: 0.15
+Nodes (3): start(), loop(), _start_heartbeat()
 
 ### Community 45 - "server.py"
-Cohesion: 0.31
-Nodes (8): create_jira_issue(), get_deployment_status(), main(), restart_deployment(), rollback_deployment(), _safe(), scale_deployment(), send_slack_message()
+Cohesion: 0.24
+Nodes (9): create_jira_issue(), get_deployment_status(), list_deployment_revisions(), main(), restart_deployment(), rollback_deployment(), _safe(), scale_deployment() (+1 more)
 
 ### Community 46 - "icons.tsx"
-Cohesion: 0.12
-Nodes (27): SignedInLayout(), AuthLayout(), NotFound(), AppShell(), isCurrent(), NAV, NavItem, NavLinks() (+19 more)
+Cohesion: 0.09
+Nodes (37): SignedInLayout(), AuthLayout(), NotFound(), AppShell(), isCurrent(), NAV, NavItem, NavLinks() (+29 more)
 
 ### Community 47 - "Fixed on 2026-12-09"
-Cohesion: 0.10
-Nodes (13): _arguments(), _last_failure(), _wanted(), FailedCallRecoveryTests, NullInputTests, Accepted limits, Fixed earlier, Fixed on 2026-12-04 (+5 more)
+Cohesion: 0.12
+Nodes (8): _arguments(), _best_match(), _last_failure(), _wanted(), FailedCallRecoveryTests, can_ask(), grant_for(), Fixed on 2026-12-09
 
 ### Community 48 - "tools.py"
-Cohesion: 0.09
-Nodes (20): clean_citations(), SmallTextTests, actor_for(), _allow_null(), choose(), closeness(), describe(), _clip() (+12 more)
+Cohesion: 0.15
+Nodes (15): choose(), closeness(), describe(), _dumps(), fit(), _fit_json(), _fit_text(), _main_list() (+7 more)
 
 ### Community 50 - "LearnTests"
-Cohesion: 0.23
-Nodes (3): LearnTests, RunbookTestCase, VersionTests
+Cohesion: 0.12
+Nodes (6): create_draft_from_action(), DraftTests, LearnTests, RegenerateTests, RunbookTestCase, VersionTests
 
 ### Community 51 - "accounts/views.py"
-Cohesion: 0.13
-Nodes (7): _clear_refresh_cookie(), LoginEmailThrottle, LoginView, LogoutView, RefreshView, _session_response(), _set_refresh_cookie()
+Cohesion: 0.04
+Nodes (34): APIKey, Invite, Team, Meta, APIKeySerializer, Meta, CreateAPIKeySerializer, hash_token() (+26 more)
 
-### Community 53 - "UserSerializer"
-Cohesion: 0.25
-Nodes (6): UpdateProfileSerializer, Meta, UserSerializer, Meta, AssignUserTeamView, MeView
+### Community 52 - "record"
+Cohesion: 0.11
+Nodes (8): record(), redact(), NeedsSignIn, disconnect(), pick_auth_method(), save_manual_client(), AuditTests, AlertAccountView
+
+### Community 53 - "agent/tests.py"
+Cohesion: 0.13
+Nodes (8): beat(), AgentTestCase, KnowledgeSearchRunTests, NameLookupTests, ResultLineTests, TitleLookupRunTests, TriageFailureTests, WorkerDownTests
 
 ### Community 54 - "graph.py"
-Cohesion: 0.12
-Nodes (26): _after_investigate(), answer(), approval(), _ask(), on_wait(), _ask_person(), ask_tools(), build() (+18 more)
+Cohesion: 0.09
+Nodes (27): _after_investigate(), answer(), approval(), _ask(), on_wait(), _ask_person(), ask_tools(), build() (+19 more)
 
-### Community 55 - "_now"
-Cohesion: 0.15
-Nodes (12): _audit(), _begin(), _fail(), _final_failure(), _now(), page_on_call(), recover_stuck_actions(), _resume_run() (+4 more)
+### Community 55 - "check_action"
+Cohesion: 0.17
+Nodes (17): _actor(), _audit(), check_action(), _check_interval(), _check_later(), _fail(), _final_failure(), _now() (+9 more)
 
 ### Community 56 - "executor.py"
-Cohesion: 0.16
-Nodes (15): ActionFailed, _actor(), _as_json(), _before_state(), _call_check(), CheckFailed, _deployment_check(), _find_tool() (+7 more)
+Cohesion: 0.12
+Nodes (17): ActionFailed, _as_json(), _as_result(), _before_state(), _call_check(), CheckFailed, _deployment_check(), _find_tool() (+9 more)
 
 ### Community 57 - "client.py"
-Cohesion: 0.11
-Nodes (14): FakeGateway, call_tool(), work(), _leaf_errors(), _limit_result(), _list_all(), list_tools(), _session() (+6 more)
+Cohesion: 0.13
+Nodes (13): FakeGateway, call_tool(), work(), _leaf_errors(), _limit_result(), _list_all(), list_tools(), _session() (+5 more)
 
 ### Community 58 - "dashboard/page.tsx"
-Cohesion: 0.11
-Nodes (31): data(), isReady(), Loaded, Metric(), OverviewPage(), Question, Runbook, SERVER_STATUS (+23 more)
+Cohesion: 0.25
+Nodes (14): data(), isReady(), Loaded, Metric(), OverviewPage(), Runbook, SERVER_STATUS, Step() (+6 more)
 
 ### Community 59 - "approvals/views.py"
-Cohesion: 0.15
-Nodes (9): ApproveActionView, _recheck_for_approval(), _risk_for(), _tool_for(), UndoActionView, _write_audit_log(), check_arguments(), decide() (+1 more)
+Cohesion: 0.22
+Nodes (5): ActionStatusView, ApproveActionView, RejectActionView, UndoActionView, _write_audit_log()
 
 ### Community 60 - "runbooks/page.tsx"
-Cohesion: 0.11
-Nodes (22): nextConfig, LoginPage(), MODES, RegisterPage(), CopyIcon, EyeIcon, EyeOffIcon, PasswordField() (+14 more)
+Cohesion: 0.12
+Nodes (19): nextConfig, LoginPage(), MODES, CopyIcon, EyeIcon, EyeOffIcon, PasswordField(), NOTICE_TONE (+11 more)
 
 ### Community 61 - "db"
-Cohesion: 0.19
-Nodes (16): depends_on, condition, db, opa, redis, condition, condition, depends_on (+8 more)
+Cohesion: 0.18
+Nodes (17): depends_on, depends_on, condition, db, opa, redis, condition, condition (+9 more)
 
 ### Community 62 - "frontend"
 Cohesion: 0.20
 Nodes (10): NEXT_PUBLIC_API_URL, build, container_name, depends_on, environment, ports, stdin_open, tty (+2 more)
 
 ### Community 64 - ".make_action"
-Cohesion: 0.22
-Nodes (4): _retry_safe(), ActionTestCase, ApproveTests, RejectTests
+Cohesion: 0.16
+Nodes (5): _retry_safe(), ActionTestCase, ApproveTests, PagingTests, RejectTests
 
 ### Community 65 - "McpServerSerializer"
 Cohesion: 0.28
 Nodes (3): McpServerSerializer, Meta, connection_status()
 
 ### Community 66 - "services"
-Cohesion: 0.22
-Nodes (8): container_name, image, ports, services, redis, volumes, model_cache, postgres_data
+Cohesion: 0.18
+Nodes (10): command, container_name, image, volumes, services, opa, volumes, model_cache (+2 more)
 
 ### Community 67 - "web"
 Cohesion: 0.25
@@ -399,89 +417,81 @@ Nodes (7): build, command, container_name, env_file, extra_hosts, volumes, sched
 Cohesion: 0.29
 Nodes (7): worker, build, command, container_name, env_file, extra_hosts, volumes
 
-### Community 70 - "ServerCard.tsx"
-Cohesion: 0.19
-Nodes (16): Props, Props, ServerCard(), STATUS, Catalog, Connector, Server, Tool (+8 more)
+### Community 70 - "WebhookTests"
+Cohesion: 0.13
+Nodes (7): get_adapter(), sign(), SignatureTests, WebhookTests, _hmac_sha256(), _same(), verify_signature()
 
-### Community 71 - "LlmTests"
-Cohesion: 0.09
-Nodes (7): LlmTests, main(), main(), one(), percentile(), call(), main()
+### Community 72 - "redis"
+Cohesion: 0.21
+Nodes (12): healthcheck, interval, retries, test, timeout, command, container_name, healthcheck (+4 more)
 
-### Community 72 - "healthcheck"
-Cohesion: 0.53
-Nodes (6): healthcheck, interval, retries, test, timeout, healthcheck
+### Community 73 - "IsAdmin"
+Cohesion: 0.20
+Nodes (4): IsAdmin, IsAdminOrEngineer, _embed(), RunbookDetailView
 
-### Community 73 - "runbooks/tasks.py"
-Cohesion: 0.18
-Nodes (5): restart_stuck_runs(), run_agent(), build_runbook_prompt_from_query(), generate_runbook_content(), generate_runbook()
-
-### Community 74 - "opa"
-Cohesion: 0.40
-Nodes (5): command, container_name, image, volumes, opa
+### Community 74 - "time"
+Cohesion: 0.21
+Nodes (5): main(), one(), percentile(), call(), main()
 
 ### Community 75 - "audit_anchor.py"
-Cohesion: 0.08
-Nodes (14): append(), _enabled(), _key(), _mac(), _path(), verify(), verify_all(), Command (+6 more)
+Cohesion: 0.17
+Nodes (9): append(), _enabled(), _key(), _mac(), _path(), verify(), verify_all(), anchor() (+1 more)
 
 ### Community 76 - "actions.py"
-Cohesion: 0.17
-Nodes (18): create_jira_issue(), _deployment(), _env(), get_deployment_status(), _jira_auth(), _k8s_request(), OpsError, _replica_sets() (+10 more)
+Cohesion: 0.14
+Nodes (20): create_jira_issue(), _deployment(), _earlier_templates(), _env(), get_deployment_status(), _jira_auth(), _k8s_request(), list_deployment_revisions() (+12 more)
 
 ### Community 77 - "vscode-extension/package.json"
 Cohesion: 0.09
 Nodes (22): activationEvents, default, description, type, categories, properties, title, contributes (+14 more)
 
-### Community 78 - "AgentTestCase"
+### Community 78 - ".api"
 Cohesion: 0.21
-Nodes (3): AgentTestCase, ApprovalTests, fake_opa()
-
-### Community 83 - "WebhookEndpoint"
-Cohesion: 0.15
-Nodes (6): WebhookEndpoint, Meta, WebhookEndpointSerializer, Meta, SlackCommandTests, WebhookEndpointView
+Nodes (3): ApprovalTests, UsageTests, Item table
 
 ### Community 84 - "integrations/views.py"
-Cohesion: 0.10
-Nodes (11): SlackUser, Meta, EventSerializer, Meta, EventDetailView, EventListView, _ingest(), SignedWebhookView (+3 more)
+Cohesion: 0.07
+Nodes (19): Event, Meta, SlackUser, Meta, WebhookEndpoint, Meta, EventSerializer, Meta (+11 more)
+
+### Community 85 - "SignInTests"
+Cohesion: 0.12
+Nodes (4): GatewayTestCase, SignInTests, decrypt_credential(), get_fernet()
 
 ### Community 86 - "AlertTests"
-Cohesion: 0.32
-Nodes (3): is_alert(), start(), AlertTests
-
-### Community 87 - "Invite"
-Cohesion: 0.18
-Nodes (5): Invite, hash_token(), InviteSerializer, Meta, InviteListCreateView
+Cohesion: 0.29
+Nodes (3): start(), AlertTests, fake_opa()
 
 ### Community 88 - "Operations"
 Cohesion: 0.11
 Nodes (19): Audit anchor, Backups and restore, Deploy and rollback, First production setup, GitHub Actions, Health and monitoring, Known gaps, Load, security, and recovery checks (+11 more)
 
-### Community 89 - "screen_arguments"
-Cohesion: 0.18
-Nodes (4): screen_arguments(), _tainted(), _walk(), GuardTests
-
 ### Community 90 - "django_db"
-Cohesion: 0.06
-Nodes (19): Migration, record_version_snapshot(), _hash(), verify_chain(), Migration, AuditEntry, Meta, McpConnection (+11 more)
+Cohesion: 0.07
+Nodes (16): classify_risk(), _hash(), verify_chain(), Command, AuditEntry, Meta, McpConnection, Meta (+8 more)
 
 ### Community 91 - "Scene.tsx"
 Cohesion: 0.16
 Nodes (18): buildScene(), canvas2d(), cloudSprite(), CROSS, disc(), DOLPHIN, FLAP, GULL (+10 more)
 
 ### Community 94 - "alerts/page.tsx"
-Cohesion: 0.32
-Nodes (10): AlertsPage(), AskPage(), SECTIONS, SettingsLayout(), PageHeader(), canDecide(), Session, SessionContext (+2 more)
+Cohesion: 0.18
+Nodes (21): AlertsPage(), ApprovalsPage(), asRunAction(), QueuedAction, AskPage(), SECTIONS, SettingsLayout(), ApprovalIcon (+13 more)
 
 ### Community 96 - "execute"
-Cohesion: 0.13
-Nodes (7): _checkpointer(), execute(), _lock(), restart_stuck(), PrivacyTests, RestartTests, stop_then_read()
+Cohesion: 0.19
+Nodes (3): PrivacyTests, RestartTests, stop_then_read()
 
 ### Community 97 - "agent"
 Cohesion: 0.29
 Nodes (7): build, command, container_name, env_file, extra_hosts, volumes, agent
 
+### Community 98 - "guard.py"
+Cohesion: 0.19
+Nodes (6): _choices(), keep_unchanged(), screen_arguments(), _source(), _walk(), _warning()
+
 ### Community 99 - "integrations/tasks.py"
-Cohesion: 0.11
-Nodes (18): Organization, Integration, Meta, IntegrationSerializer, Meta, exponential_backoff(), _finished_run(), get_notion_page_text() (+10 more)
+Cohesion: 0.13
+Nodes (14): undo_problem(), exponential_backoff(), _finished_run(), get_notion_page_text(), normalize_and_embed(), _post_slack(), post_slack_answer(), post_slack_channel_answer() (+6 more)
 
 ### Community 100 - "scheduler"
 Cohesion: 0.15
@@ -492,8 +502,8 @@ Cohesion: 0.15
 Nodes (13): env, ALLOWED_HOSTS, BACKEND_URL, DB_HOST, DB_NAME, DB_PASSWORD, DB_PORT, DB_USER (+5 more)
 
 ### Community 102 - "x-backend"
-Cohesion: 0.17
-Nodes (11): volumes, audit_anchors, model_cache, postgres_data, x-backend, build, env_file, environment (+3 more)
+Cohesion: 0.15
+Nodes (12): volumes, audit_anchors, model_cache, postgres_data, redis_data, x-backend, build, env_file (+4 more)
 
 ### Community 103 - "frontend"
 Cohesion: 0.17
@@ -519,33 +529,33 @@ Nodes (9): activate(), apiKey(), ask(), baseUrl(), escapeHtml(), request(), show
 Cohesion: 0.18
 Nodes (11): runs-on, services, env, image, options, ports, POSTGRES_DB, POSTGRES_PASSWORD (+3 more)
 
-### Community 109 - "Event"
+### Community 109 - "knowledge/tasks.py"
 Cohesion: 0.07
-Nodes (19): Event, Meta, extract_text_from_event(), Command, Embedding, Meta, EmbeddingSerializer, Meta (+11 more)
+Nodes (20): chunk_text(), extract_text_from_event(), simple_token_count(), Embedding, Meta, chunk_and_embed(), get_model(), _load() (+12 more)
 
-### Community 110 - "_look_up_names"
-Cohesion: 0.14
-Nodes (5): _best_match(), _logins(), _look_up_names(), _repo_match(), NameLookupTests
+### Community 110 - "investigate"
+Cohesion: 0.15
+Nodes (11): _call_key(), _fix_repos(), identify(), investigate(), _logins(), _look_up_names(), _read(), _repo_match() (+3 more)
 
 ### Community 112 - "TitleLookupTests"
-Cohesion: 0.19
-Nodes (6): _id_fields(), _search_for(), _takes_only_query(), _title_lookup(), _with_searches(), TitleLookupTests
+Cohesion: 0.21
+Nodes (3): _title_lookup(), read(), TitleLookupTests
 
-### Community 113 - "api.ts"
-Cohesion: 0.31
-Nodes (11): ApiError, BASE_URL, fetchWithAuth(), firstMessage(), goToLogin(), logout(), readReply(), refresh() (+3 more)
+### Community 113 - "compact_schema"
+Cohesion: 0.16
+Nodes (6): NullInputTests, _allow_null(), _clip(), _compact(), compact_schema(), _nullable()
 
-### Community 114 - "AgentAction"
-Cohesion: 0.23
-Nodes (8): AgentAction, Meta, AgentActionSerializer, Meta, ActionDetailView, ActionStatusView, PendingActionsView, RejectActionView
+### Community 114 - "AgentActionSerializer"
+Cohesion: 0.43
+Nodes (4): AgentActionSerializer, Meta, ActionDetailView, PendingActionsView
 
 ### Community 115 - "services"
-Cohesion: 0.22
-Nodes (9): command, image, restart, volumes, image, restart, services, opa (+1 more)
+Cohesion: 0.40
+Nodes (5): command, image, restart, volumes, opa
 
 ### Community 116 - "integrations/tests.py"
-Cohesion: 0.08
-Nodes (8): get_adapter(), _slack_answer_text(), AlertIntakeTests, SignatureTests, SlackAnswerTests, SlackReplyTaskTests, SlackUserAdminTests, WebhookEndpointTests
+Cohesion: 0.11
+Nodes (4): AlertIntakeTests, SlackReplyTaskTests, SlackUserAdminTests, WebhookEndpointTests
 
 ### Community 117 - "agent"
 Cohesion: 0.25
@@ -556,8 +566,8 @@ Cohesion: 0.25
 Nodes (8): build, command, env_file, image, profiles, restart, volumes, backup
 
 ### Community 119 - "db"
-Cohesion: 0.25
-Nodes (8): environment, image, restart, volumes, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, db
+Cohesion: 0.14
+Nodes (14): environment, image, restart, volumes, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, command (+6 more)
 
 ### Community 120 - "healthcheck"
 Cohesion: 0.57
@@ -572,8 +582,8 @@ Cohesion: 0.25
 Nodes (8): run, NEXT_PUBLIC_API_URL, NEXT_TELEMETRY_DISABLED, defaults, env, runs-on, frontend, working-directory
 
 ### Community 123 - "oauth.py"
-Cohesion: 0.08
-Nodes (32): GatewayError, NeedsClientDetails, ServerUnavailable, check_url(), client_metadata(), client_metadata_url(), disconnect(), discover() (+24 more)
+Cohesion: 0.07
+Nodes (29): as_list(), GatewayError, NeedsApproval, NeedsClientDetails, ServerUnavailable, check_url(), _is_dev_host(), is_public_ip() (+21 more)
 
 ### Community 124 - "requests"
 Cohesion: 0.27
@@ -591,49 +601,89 @@ Nodes (7): worker, build, command, env_file, image, restart, volumes
 Cohesion: 0.38
 Nodes (7): steps, steps, steps, name, run, uses, working-directory
 
-### Community 128 - "Team"
-Cohesion: 0.31
-Nodes (5): Team, Meta, TeamSerializer, Meta, TeamListCreateView
-
-### Community 130 - "APIKeySerializer"
-Cohesion: 0.31
-Nodes (4): APIKeySerializer, Meta, CreateAPIKeySerializer, APIKeyListCreateView
+### Community 128 - "Integration"
+Cohesion: 0.15
+Nodes (11): Integration, Meta, IntegrationSerializer, Meta, Accepted limits, Fixed earlier, Fixed on 2026-12-04, Fixed on 2026-12-08 (+3 more)
 
 ### Community 131 - "Slack app"
 Cohesion: 0.33
 Nodes (6): 1. Create the app, 2. Link people, 3. What Slack sends, Not tested, Security notes, Slack app
 
+### Community 132 - "runbooks/page.tsx"
+Cohesion: 0.17
+Nodes (9): FILTERS, Runbook, SearchResult, RISK, RUN_STATUS, RUNBOOK_STATUS, RunStatus, Tone (+1 more)
+
 ### Community 135 - "AgentOPSYN for VS Code"
 Cohesion: 0.50
 Nodes (3): Develop, RunWISE for VS Code, Use it
 
-### Community 143 - "AuditLog"
-Cohesion: 0.28
-Nodes (5): AuditLog, Meta, AuditLogSerializer, Meta, AuditLogView
+### Community 142 - "execute_action"
+Cohesion: 0.25
+Nodes (3): execute_action(), run_action(), ExecuteTests
 
-### Community 144 - "errors.py"
+### Community 143 - "approvals/models.py"
+Cohesion: 0.22
+Nodes (5): line(), AgentAction, Meta, AuditLog, Meta
+
+### Community 145 - "knowledge/views.py"
+Cohesion: 0.20
+Nodes (4): EmbeddingSerializer, Meta, ManualIngestView, SemanticSearchView
+
+### Community 148 - "TestCase"
+Cohesion: 0.22
+Nodes (6): score(), hybrid(), keyword(), BenchmarkTests, BENCHMARKS_FOR(), search()
+
+### Community 149 - "SmallTextTests"
+Cohesion: 0.18
+Nodes (3): clean_citations(), _source_url(), SmallTextTests
+
+### Community 150 - "backup"
+Cohesion: 0.18
+Nodes (11): container_name, entrypoint, environment, image, restart, volumes, DB_HOST, DB_NAME (+3 more)
+
+### Community 151 - ".put"
+Cohesion: 0.24
+Nodes (6): _recheck_for_approval(), _risk_for(), _tool_for(), check_arguments(), decide(), offerable()
+
+### Community 153 - "HonestResultTests"
+Cohesion: 0.42
+Nodes (3): HonestResultTests, slow(), slow()
+
+### Community 154 - "heartbeat.py"
+Cohesion: 0.29
+Nodes (3): alive(), last_seen(), waiting_for()
+
+### Community 156 - "encrypt_credential"
+Cohesion: 0.38
+Nodes (3): get_access_token(), _token_fields(), encrypt_credential()
+
+### Community 157 - "call_tool"
 Cohesion: 0.33
-Nodes (3): PolicyUnavailable, decide(), PolicyClientTests
+Nodes (3): approval_problem(), call_tool(), log()
+
+### Community 159 - "AuditLogSerializer"
+Cohesion: 0.50
+Nodes (3): AuditLogSerializer, Meta, AuditLogView
 
 ## Knowledge Gaps
 - **3 isolated node(s):** `PGPASSWORD`, `PGPASSWORD`, `PGPASSWORD`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 924 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **43 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 980 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **47 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `User` connect `agent/tests.py` to `agent/views.py`, `RegisterSerializer`, `Runbook`, `AuditLog`, `ManualIngestTests`, `AccountTests`, `tools.py`, `LearnTests`, `accounts/views.py`, `UserSerializer`, `client.py`, `.make_action`, `LlmTests`, `audit_anchor.py`, `WebhookEndpoint`, `integrations/views.py`, `SignInTests`, `AlertTests`, `Invite`, `django_db`, `execute`, `Event`, `AgentAction`, `integrations/tests.py`?**
-  _High betweenness centrality (0.053) - this node is a cross-community bridge._
-- **Are the 35 inferred relationships involving `User` (e.g. with `RegisterSerializer` and `UpdateProfileSerializer`) actually correct?**
-  _`User` has 35 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `Continue from here (2026-12-17, end of session 1)` connect `executor.py` to `guard.py`, `runner.py`, `knowledge/tasks.py`, `RunView.tsx`, `Progress`, `graph.py`, `check_action`?**
+  _High betweenness centrality (0.147) - this node is a cross-community bridge._
+- **Are the 26 inferred relationships involving `User` (e.g. with `RegisterSerializer` and `UpdateProfileSerializer`) actually correct?**
+  _`User` has 26 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `PGPASSWORD`, `PGPASSWORD`, `PGPASSWORD` to the rest of the system?**
   _3 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `with` be split into smaller, more focused modules?**
   _Cohesion score 0.045328399629972246 - nodes in this community are weakly interconnected._
-- **Why does `Organization` connect `integrations/tasks.py` to `agent/views.py`, `agent/tests.py`, `RegisterSerializer`, `Runbook`, `AuditLog`, `ManualIngestTests`, `retriever.py`, `llm.py`, `AccountTests`, `tools.py`, `LearnTests`, `client.py`, `.make_action`, `LlmTests`, `audit_anchor.py`, `WebhookEndpoint`, `integrations/views.py`, `SignInTests`, `Invite`, `django_db`, `EmbeddingTaskTests`, `Event`, `AgentAction`, `integrations/tests.py`?**
-  _High betweenness centrality (0.041) - this node is a cross-community bridge._
-- **Are the 35 inferred relationships involving `Organization` (e.g. with `RegisterSerializer` and `AccountTests`) actually correct?**
-  _`Organization` has 35 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `Proposal()` connect `RunView.tsx` to `Notice`, `executor.py`, `dashboard/page.tsx`, `webhooks/page.tsx`, `alerts/page.tsx`?**
+  _High betweenness centrality (0.144) - this node is a cross-community bridge._
+- **Are the 33 inferred relationships involving `AgentRun` (e.g. with `start()` and `_after_investigate()`) actually correct?**
+  _`AgentRun` has 33 INFERRED edges - model-reasoned connections that need verification._
 - **Should `agent/views.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.07312925170068027 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.07205387205387205 - nodes in this community are weakly interconnected._

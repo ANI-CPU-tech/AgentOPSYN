@@ -21,8 +21,23 @@ export interface RunAction {
   undo_result: Record<string, unknown>;
   retry_count: number;
   paged_at: string | null;
+  page_result: PageResult;
+  warnings?: ArgumentWarning[];
   rejection_reason: string;
   runbook_id: string | null;
+}
+
+interface PageResult {
+  sent?: boolean;
+  reason?: string;
+}
+
+/** D31: a change input that came from outside text, shown to the approver. */
+export interface ArgumentWarning {
+  field: string;
+  reason: string;
+  source?: string;
+  source_label?: string;
 }
 
 /** The AI wants a read-only tool the person has not allowed yet (D19). */
@@ -44,6 +59,8 @@ interface ActionStatus {
   undo_status: RunAction['undo_status'];
   undo_result: Record<string, unknown>;
   paged_at: string | null;
+  page_result: PageResult;
+  executed_at: string | null;
 }
 
 interface Source {
@@ -302,6 +319,8 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
     undo_status: action.undo_status,
     undo_result: action.undo_result,
     paged_at: action.paged_at,
+    page_result: action.page_result,
+    executed_at: action.executed_at,
   });
 
   const working = status.status === 'approved' || status.status === 'executing' || status.undo_status === 'running';
@@ -382,7 +401,11 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
 
   const verification = (status.verification?.status as string) || '';
   const failure = (status.execution_result?.error as string) || '';
-  const paged = Boolean(status.paged_at);
+  // 2.4: say whether someone was really paged, never assume it.
+  const page = status.page_result ?? {};
+  const pageLine = page.sent ? 'The on-call person was paged.' : page.reason || '';
+  // B30: a change that ran but failed its check can still be undone.
+  const ranButCheckFailed = status.status === 'failed' && Boolean(status.executed_at);
 
   const risk = riskOf(action.risk_tier);
 
@@ -412,6 +435,27 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
         </label>
       ) : (
         <JsonBlock value={action.arguments} label="Change inputs" className="max-h-60" />
+      )}
+
+      {(action.warnings ?? []).length > 0 && (
+        <div className="space-y-1 rounded-md border border-warning/40 p-2 text-xs" role="note">
+          <p className="flex items-center gap-2 font-semibold text-warning">
+            <AlertIcon /> Check these inputs before approving. They came from text RunWISE does not trust.
+          </p>
+          <ul className="list-disc space-y-0.5 pl-5">
+            {(action.warnings ?? []).map((w) => (
+              <li key={w.field + w.reason}>
+                <span className="font-mono">{w.field}</span>: {w.reason}
+                {w.source && (
+                  <span className="text-muted-foreground">
+                    {' '}
+                    Source: [{w.source}] {w.source_label}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {status.status === 'pending' && canDecide && (
@@ -468,19 +512,35 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
             </button>
           )}
           {status.undo_status === 'running' && <p className="text-muted-foreground">Undoing…</p>}
-          {status.undo_status === 'failed' && <p className="text-destructive">The undo failed. The on-call person was paged.</p>}
+          {status.undo_status === 'failed' && (
+            <p className="text-destructive">
+              The undo failed. {pageLine}
+            </p>
+          )}
         </div>
       )}
 
       {status.status === 'failed' && (
-        <div className="text-destructive">
-          <p className="flex items-center gap-2">
-            <AlertIcon /> {failure || 'The tool reported a failure.'}
+        <div className="space-y-2">
+          <p className="flex items-center gap-2 text-destructive">
+            <AlertIcon /> {ranButCheckFailed ? 'The change ran, but the check failed.' : failure || 'The tool reported a failure.'}
           </p>
-          {paged && <p className="mt-1 text-xs">The on-call person was paged.</p>}
+          {ranButCheckFailed && failure && <p className="text-xs text-muted-foreground">{failure}</p>}
+          {pageLine && <p className="text-xs">{pageLine}</p>}
+          {ranButCheckFailed && status.undo_status === 'available' && canDecide && (
+            <button type="button" onClick={undo} disabled={busy} className={buttonClass('secondary')}>
+              {busy ? 'Undoing…' : 'Undo this change'}
+            </button>
+          )}
+          {status.undo_status === 'running' && <p className="text-muted-foreground">Undoing…</p>}
         </div>
       )}
-      {status.status === 'undo_failed' && <p className="text-destructive">The undo failed. The on-call person was paged.</p>}
+      {status.status === 'undo_failed' && (
+        <div className="text-destructive">
+          <p>The undo failed.</p>
+          {pageLine && <p className="mt-1 text-xs">{pageLine}</p>}
+        </div>
+      )}
       {status.status === 'rejected' && action.rejection_reason && <p className="text-muted-foreground italic">{action.rejection_reason}</p>}
       {status.retry_count > 0 && <p className="text-xs text-muted-foreground">Tried {status.retry_count + 1} times.</p>}
       <Notice text={error} />

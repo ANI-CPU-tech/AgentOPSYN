@@ -203,13 +203,8 @@ def _replica_sets(service: str, namespace: str, deployment: dict) -> list[dict]:
     return data.get("items") or []
 
 
-def rollback_deployment(
-    service: str, revision: int | None = None, namespace: str = "default"
-) -> dict:
-    """Roll a deployment back to an earlier ReplicaSet template."""
-    service, namespace = _target(service, namespace)
-    deployment = _deployment(service, namespace)
-    current = _status_from(deployment)["revision"]
+def _earlier_templates(service: str, namespace: str, deployment: dict, current: int):
+    """(revision, template) for each earlier ReplicaSet, newest first."""
     sets = []
     for item in _replica_sets(service, namespace, deployment):
         annotations = (item.get("metadata") or {}).get("annotations") or {}
@@ -220,10 +215,42 @@ def rollback_deployment(
         template = (item.get("spec") or {}).get("template")
         if number and template and number != current:
             sets.append((number, template))
+    return sorted(sets, key=lambda pair: pair[0], reverse=True)
+
+
+def list_deployment_revisions(service: str, namespace: str = "default") -> dict:
+    """The current revision and the earlier ones a rollback can go to. Changes nothing."""
+    service, namespace = _target(service, namespace)
+    deployment = _deployment(service, namespace)
+    current = _status_from(deployment)["revision"]
+    earlier = _earlier_templates(service, namespace, deployment, current)[:10]
+    return {
+        "current_revision": current,
+        "earlier": [
+            {
+                "revision": number,
+                "images": [
+                    c.get("image", "")
+                    for c in ((template.get("spec") or {}).get("containers") or [])
+                ],
+            }
+            for number, template in earlier
+        ],
+    }
+
+
+def rollback_deployment(
+    service: str, revision: int | None = None, namespace: str = "default"
+) -> dict:
+    """Roll a deployment back to an earlier ReplicaSet template."""
+    service, namespace = _target(service, namespace)
+    deployment = _deployment(service, namespace)
+    current = _status_from(deployment)["revision"]
+    sets = _earlier_templates(service, namespace, deployment, current)
     if revision is not None:
         wanted = [(n, t) for n, t in sets if n == revision]
     else:
-        wanted = sorted(sets, key=lambda pair: pair[0], reverse=True)[:1]
+        wanted = sets[:1]
     if not wanted:
         raise OpsError("That earlier version is not available to roll back to.")
     number, template = wanted[0]

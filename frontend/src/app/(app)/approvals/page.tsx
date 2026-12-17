@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Proposal, type RunAction } from '@/components/RunView';
+import { Proposal, type ArgumentWarning, type RunAction } from '@/components/RunView';
 import { ApprovalIcon, RefreshIcon } from '@/components/icons';
 import { buttonClass, EmptyState, Notice, PageHeader, Panel, Skeleton } from '@/components/ui';
 import { dateTime, relativeTime } from '@/lib/format';
@@ -12,7 +12,7 @@ import { api, errorText } from '@/utils/api';
 interface QueuedAction {
   id: string;
   action_type: string;
-  payload: { server?: string; tool?: string; risk_tier?: number; arguments?: Record<string, unknown> };
+  payload: { server?: string; tool?: string; risk_tier?: number; arguments?: Record<string, unknown>; warnings?: ArgumentWarning[] };
   impact_summary: string;
   status: RunAction['status'];
   approved_at: string | null;
@@ -24,6 +24,7 @@ interface QueuedAction {
   undo_status: RunAction['undo_status'];
   undo_result: Record<string, unknown>;
   paged_at: string | null;
+  page_result: RunAction['page_result'];
   runbook_id: string | null;
   created_at: string;
   updated_at: string;
@@ -35,6 +36,7 @@ const asRunAction = (a: QueuedAction): RunAction => ({
   tool: a.payload.tool ?? a.action_type,
   risk_tier: a.payload.risk_tier ?? 1,
   arguments: a.payload.arguments ?? {},
+  warnings: a.payload.warnings ?? [],
 });
 
 export default function ApprovalsPage() {
