@@ -12,6 +12,8 @@ x-backend: &backend
   environment:
     # Keep the tamper anchor outside the database volume.
     AUDIT_ANCHOR_DIR: /var/lib/agentopsyn/audit
+    # 6.2: one shared search model in the embedder service.
+    EMBEDDING_URL: ${EMBEDDING_URL-http://embedder:8001}
   volumes:
     - model_cache:/home/app/.cache/huggingface
     - audit_anchors:/var/lib/agentopsyn/audit
@@ -26,7 +28,7 @@ x-backend: &backend
 
 services:
   db:
-    image: ankane/pgvector:latest
+    image: ankane/pgvector:latest@sha256:956744bd14e9cbdf639c61c2a2a7c7c2c48a9c8cdd42f7de4ac034f4e96b90f8  # 6.3: PostgreSQL 15.4; change only with a tested dump and restore
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-agentopsyn_db}
@@ -48,6 +50,10 @@ services:
   redis:
     image: redis:7
     restart: unless-stopped
+    # The queue survives a recreated container (1.11).
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -129,6 +135,18 @@ services:
         "agent@%h",
       ]
 
+  # 6.2: the only copy of the search model (about 1.9 GB). Web, worker and
+  # agent call it over the internal network. No sign-in, so never publish it.
+  embedder:
+    <<: *backend
+    command: ["python", "manage.py", "embed_server", "--port", "8001"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 600s
+
   scheduler:
     <<: *backend
     command:
@@ -197,3 +215,4 @@ volumes:
   postgres_data:
   model_cache:
   audit_anchors:
+  redis_data:

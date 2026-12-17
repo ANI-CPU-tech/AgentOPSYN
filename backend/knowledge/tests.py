@@ -249,3 +249,202 @@ class ManualIngestTests(TestCase):
         self.assertEqual(second.status_code, 202)
         self.assertEqual(Event.objects.count(), 1)
         self.task.delay.assert_called()
+
+
+class EmbeddedSearchTests(TestCase):
+    """Real rows in embedding_v2 and the real SQL. Only the model is a stand-in."""
+
+    def setUp(self):
+        self.org = Organization.objects.create(name="One", slug="one")
+        self.user = User.objects.create_user(
+            email="one@one.test", password="pw", org=self.org, role="engineer"
+        )
+        self.vector = [1.0] + [0.0] * 1023
+        self.runbook = Runbook.objects.create(
+            org=self.org,
+            title="Checkout latency",
+            content="Checkout is slow when the redis cache is full.",
+            status="published",
+        )
+        Embedding.objects.create(
+            org=self.org,
+            runbook=self.runbook,
+            context_chunk="Checkout is slow when the redis cache is full.",
+            embedding_v2=self.vector,
+            embedding_model="BAAI/bge-m3",
+            chunk_index=0,
+        )
+
+    def loaded(self):
+        return mock.patch.object(retriever, "encode_query", return_value=self.vector)
+
+    def loading(self):
+        return mock.patch.object(
+            retriever, "encode_query", side_effect=tasks.ModelNotReady
+        )
+
+    def test_search_works_with_the_model_loaded_and_a_row_embedded(self):
+        # 1.1: the raw SQL returns the vector as text such as "[1,0,...]".
+        with self.loaded():
+            result = retriever.hybrid_search("checkout", str(self.org.id))
+        self.assertEqual(result["results"][0]["runbook_id"], str(self.runbook.id))
+        self.assertGreater(result["results"][0]["similarity"], 0.9)
+
+    def test_vector_text_is_read_as_numbers(self):
+        self.assertEqual(retriever._vector("[0.5,1,-2]"), [0.5, 1.0, -2.0])
+        self.assertEqual(retriever._vector(None), None)
+        self.assertEqual(retriever._vector(np.array([1.0, 2.0])), [1.0, 2.0])
+
+    def test_a_normal_question_finds_a_document_by_any_word(self):
+        # 1.3: "why" and "is" are not in the text; "checkout" and "slow" are.
+        with self.loading():
+            result = retriever.hybrid_search("Why is checkout slow?", str(self.org.id))
+        self.assertEqual(
+            [r["runbook_id"] for r in result["results"]], [str(self.runbook.id)]
+        )
+        self.assertIsNone(result["results"][0]["similarity"])
+
+    def test_more_matching_words_rank_higher(self):
+        other = Runbook.objects.create(
+            org=self.org, title="Slow builds", content="x", status="published"
+        )
+        Embedding.objects.create(
+            org=self.org,
+            runbook=other,
+            context_chunk="Builds are slow on Mondays.",
+            chunk_index=0,
+        )
+        with self.loading():
+            result = retriever.hybrid_search("Why is checkout slow?", str(self.org.id))
+        self.assertEqual(result["results"][0]["runbook_id"], str(self.runbook.id))
+        self.assertEqual(len(result["results"]), 2)
+
+    def test_a_question_with_no_shared_word_finds_nothing(self):
+        with self.loading():
+            result = retriever.hybrid_search(
+                "What GitHub account am I logged in as?", str(self.org.id)
+            )
+        self.assertEqual(result["results"], [])
+
+    def test_runbook_search_api_answers_with_a_row_embedded(self):
+        client = APIClient()
+        client.force_authenticate(self.user)
+        with self.loaded():
+            reply = client.post(
+                "/api/runbooks/search/", {"query": "checkout slow"}, format="json"
+            )
+        self.assertEqual(reply.status_code, 200, reply.data)
+        self.assertEqual(reply.data["results"][0]["title"], "Checkout latency")
+
+
+class RequeueTests(TestCase):
+    """1.11: a document whose queue message was lost is queued again."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.org = Organization.objects.create(name="One", slug="one")
+
+    def test_old_pending_document_and_unindexed_runbook_are_queued_again(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        event = Event.objects.create(
+            org=self.org,
+            idempotency_key="k",
+            source="notion",
+            event_type="manual_ingest",
+            raw_payload={},
+            normalized_payload={"title": "Doc", "body": "checkout"},
+            embedding_status="pending",
+        )
+        fresh = Event.objects.create(
+            org=self.org,
+            idempotency_key="k2",
+            source="notion",
+            event_type="manual_ingest",
+            raw_payload={},
+            normalized_payload={"title": "Doc", "body": "x"},
+            embedding_status="pending",
+        )
+        runbook = Runbook.objects.create(org=self.org, title="T", content="C", status="published")
+        old = timezone.now() - timedelta(minutes=30)
+        Event.objects.filter(pk=event.pk).update(ingested_at=old)
+        Runbook.objects.filter(pk=runbook.pk).update(updated_at=old)
+        with mock.patch.object(tasks.chunk_and_embed, "delay") as delay:
+            self.assertEqual(tasks.requeue_unembedded(), 2)
+            self.assertEqual(tasks.requeue_unembedded(), 0)  # Not again within the hour.
+        queued = {tuple(sorted(c.kwargs.items())) for c in delay.call_args_list}
+        self.assertIn((("event_id", str(event.id)), ("source_type", "event")), queued)
+        self.assertIn((("runbook_id", str(runbook.id)), ("source_type", "runbook")), queued)
+        self.assertNotIn(str(fresh.id), str(queued))
+
+
+class DocumentTests(TestCase):
+    def setUp(self):
+        from rest_framework.test import APIClient
+
+        from accounts.models import Organization, User
+
+        org = Organization.objects.create(name="D", slug="docs-d")
+        self.engineer = User.objects.create_user(email="e@d.test", password="pw", org=org, role="engineer")
+        self.viewer = User.objects.create_user(email="v@d.test", password="pw", org=org, role="viewer")
+        self.client_for = lambda user: (lambda c: (c.force_authenticate(user), c)[1])(APIClient())
+
+    def test_saving_a_document_again_replaces_it(self):
+        # 4.6: before, an edit kept the old copy too.
+        from integrations.models import Event
+
+        api = self.client_for(self.engineer)
+        with mock.patch("knowledge.views.chunk_and_embed.delay"):
+            first = api.post("/api/embeddings/ingest/", {"label": "Deploy guide", "text": "v1"})
+            second = api.post("/api/embeddings/ingest/", {"label": "Deploy guide", "text": "v2"})
+        self.assertEqual((first.status_code, second.status_code), (202, 202))
+        self.assertEqual(Event.objects.filter(event_type="manual_ingest").count(), 1)
+        self.assertEqual(Event.objects.get().raw_payload["text"], "v2")
+        docs = self.client_for(self.viewer).get("/api/knowledge/documents/").data
+        self.assertEqual([(d["label"], d["searchable"]) for d in docs], [("Deploy guide", False)])
+        self.assertEqual(
+            self.client_for(self.viewer).delete(f"/api/knowledge/documents/{docs[0]['id']}/").status_code, 403
+        )
+        self.assertEqual(api.delete(f"/api/knowledge/documents/{docs[0]['id']}/").status_code, 204)
+
+    def test_viewers_cannot_add_company_knowledge(self):
+        reply = self.client_for(self.viewer).post("/api/embeddings/ingest/", {"label": "x", "text": "y"})
+        self.assertEqual(reply.status_code, 403)
+
+    def test_bad_input_is_a_400_not_a_500(self):
+        # 4.7
+        api = self.client_for(self.engineer)
+        self.assertEqual(api.post("/api/embeddings/search/", {"query": "x", "top_k": "abc"}, format="json").status_code, 400)
+        self.assertEqual(api.post("/api/runbooks/", {"title": 123, "content": ["a"]}, format="json").status_code, 400)
+        self.assertEqual(api.post("/api/runbooks/search/", {"query": 5}, format="json").status_code, 400)
+        with mock.patch("runbooks.views._embed"):
+            self.assertEqual(api.post("/api/runbooks/", {"title": 123, "content": "ok"}, format="json").status_code, 201)
+
+
+class RemoteModelTests(TestCase):
+    """6.2: web, worker and agent ask the one embedder service."""
+
+    @override_settings(EMBEDDING_URL="http://embedder.test:8001")
+    def test_remote_model_is_used_when_configured(self):
+        reply = mock.Mock(status_code=200)
+        reply.json.return_value = {"vectors": [[0.1, 0.2]]}
+        with mock.patch("requests.post", return_value=reply) as post:
+            vectors = tasks.get_model(wait=False).encode(["hi"])
+        self.assertEqual(vectors.shape, (1, 2))
+        self.assertEqual(post.call_args.args[0], "http://embedder.test:8001/embed")
+        self.assertIsNone(tasks._model)  # No local copy was loaded.
+
+    @override_settings(EMBEDDING_URL="http://embedder.test:8001")
+    def test_unreachable_or_loading_service_means_not_ready(self):
+        import requests
+
+        with mock.patch("requests.post", side_effect=requests.ConnectionError()):
+            with self.assertRaises(tasks.ModelNotReady):
+                retriever.encode_query("hi")
+        with mock.patch("requests.post", return_value=mock.Mock(status_code=503)):
+            with self.assertRaises(tasks.ModelNotReady):
+                retriever.encode_query("hi")

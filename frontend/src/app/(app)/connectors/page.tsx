@@ -37,6 +37,8 @@ export default function ConnectorsPage() {
     void load();
   }, [load]);
 
+  const waiting = (servers ?? []).reduce((sum, s) => sum + (s.tool_count.needs_admin ?? 0), 0);
+
   const tabs: TabSpec[] = [
     { id: 'mine', label: <>Connected{servers && servers.length > 0 && <Badge>{servers.length}</Badge>}</> },
     { id: 'browse', label: 'Browse' },
@@ -56,6 +58,14 @@ export default function ConnectorsPage() {
             Try again
           </button>
         </div>
+      )}
+
+      {waiting > 0 && (
+        <p role="status" className="rounded-md border border-warning/40 bg-warning/5 p-3 text-sm">
+          {waiting} {waiting === 1 ? 'tool needs' : 'tools need'} an admin&apos;s review before the AI can use{' '}
+          {waiting === 1 ? 'it' : 'them'}.{' '}
+          {isAdmin ? 'Open a connector below and review its tools.' : 'Ask an admin to review them here.'}
+        </p>
       )}
 
       <Tabs tabs={tabs} active={tab} onChange={setTab} label="Connector sections">

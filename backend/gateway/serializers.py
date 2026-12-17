@@ -43,6 +43,8 @@ class McpServerSerializer(serializers.ModelSerializer):
             "total": tools.count(),
             "allowed": tools.filter(allowed=True).count(),
             "to_review": tools.filter(status__in=["new", "changed"]).count(),
+            # Tools the AI cannot read with until an admin reviews them (3.1).
+            "needs_admin": service.waiting_for_review(server.org_id, server),
         }
 
     def get_has_app(self, server):
@@ -115,6 +117,8 @@ class McpToolSerializer(serializers.ModelSerializer):
             "allowed",
             "risk_tier",
             "reviewed_at",
+            "differs_at",
+            "differs_for",
         ]
         read_only_fields = fields
 
@@ -123,6 +127,19 @@ class ToolReviewSerializer(serializers.Serializer):
     allowed = serializers.BooleanField()
     risk_tier = serializers.IntegerField(min_value=0, max_value=3)
     fingerprint = serializers.CharField(max_length=64)
+
+
+class BulkToolSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    fingerprint = serializers.CharField(max_length=64)
+
+
+class BulkReviewSerializer(serializers.Serializer):
+    """One decision for many tools (3.2). Each tool still gets its own audit entry."""
+
+    tools = BulkToolSerializer(many=True, allow_empty=False, max_length=500)
+    allowed = serializers.BooleanField()
+    risk_tier = serializers.IntegerField(min_value=0, max_value=3)
 
 
 class AuditEntrySerializer(serializers.ModelSerializer):

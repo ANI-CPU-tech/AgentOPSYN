@@ -26,6 +26,7 @@ class AgentActionSerializer(serializers.ModelSerializer):
             "undo_status",
             "undo_result",
             "paged_at",
+            "page_result",
             "runbook_id",
             "created_at",
             "updated_at",

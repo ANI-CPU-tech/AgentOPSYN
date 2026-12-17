@@ -25,6 +25,11 @@ urlpatterns = [
         name="slack-user-detail",
     ),
     # Events
+    path(
+        "webhook-endpoints/<uuid:pk>/test/",
+        views.TestAlertView.as_view(),
+        name="webhook-test-alert",
+    ),
     path("events/", views.EventListView.as_view(), name="event-list"),
     path("events/<uuid:pk>/", views.EventDetailView.as_view(), name="event-detail"),
 ]

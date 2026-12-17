@@ -3,12 +3,15 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
-import { KeyIcon, UsersIcon, WebhookIcon } from '@/components/icons';
+import { BookIcon, KeyIcon, UsersIcon, WebhookIcon } from '@/components/icons';
 import { PageHeader } from '@/components/ui';
 import { useSession } from '@/lib/session';
 
 const SECTIONS = [
+  { href: '/settings/account', label: 'Your account', icon: KeyIcon, adminOnly: false },
   { href: '/settings/api-keys', label: 'API keys', icon: KeyIcon, adminOnly: false },
+  { href: '/settings/documents', label: 'Documents', icon: BookIcon, adminOnly: false },
+  { href: '/settings/members', label: 'Members', icon: UsersIcon, adminOnly: true },
   { href: '/settings/team', label: 'Team and invites', icon: UsersIcon, adminOnly: true },
   { href: '/settings/webhooks', label: 'Alerts and Slack', icon: WebhookIcon, adminOnly: true },
 ];

@@ -1,3 +1,5 @@
+import logging
+
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -13,6 +15,7 @@ from .models import AuditEntry, McpConnection, McpServer, McpTool
 from .net import check_url
 from .serializers import (
     AuditEntrySerializer,
+    BulkReviewSerializer,
     CallbackSerializer,
     McpServerSerializer,
     McpToolSerializer,
@@ -21,6 +24,8 @@ from .serializers import (
     ServerUpdateSerializer,
     ToolReviewSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class GatewayView(APIView):
@@ -226,7 +231,15 @@ class CallbackView(GatewayView):
             request.user, data["state"], data["code"], data["iss"], data["error"]
         )
         audit.record("connected", request.user, connection.server)
-        return Response(self.server_data(connection.server))
+        server = connection.server
+        # 3.3: load the tools after an admin's first sign-in, not on a later click.
+        if request.user.role == "admin" and server.tools_synced_at is None:
+            try:
+                service.sync_tools(request.user, server)
+                server.refresh_from_db()
+            except GatewayError as exc:
+                logger.warning("Could not load tools after sign-in: %s", exc.code)
+        return Response(self.server_data(server))
 
 
 class TestView(GatewayView):
@@ -265,6 +278,34 @@ class ToolDetailView(GatewayView):
         if tool is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(McpToolSerializer(tool).data)
+
+
+class BulkReviewView(GatewayView):
+    """Review many tools of one server at once, so the rate limit is not hit (3.2)."""
+
+    admin_methods = ("POST",)
+
+    def post(self, request, pk):
+        server = self.get_server(pk)
+        data = self.validated(BulkReviewSerializer)
+        mine = set(
+            McpTool.objects.filter(server=server).values_list("pk", flat=True)
+        )
+        reviewed, errors = [], []
+        for item in data["tools"]:
+            if item["id"] not in mine:
+                errors.append({"id": str(item["id"]), "detail": "Not a tool of this connector."})
+                continue
+            try:
+                service.review_tool(
+                    request.user, item["id"], data["allowed"], data["risk_tier"],
+                    item["fingerprint"],
+                )
+            except GatewayError as exc:
+                errors.append({"id": str(item["id"]), "detail": str(exc)})
+                continue
+            reviewed.append(str(item["id"]))
+        return Response({"reviewed": reviewed, "errors": errors})
 
 
 class ToolCallView(GatewayView):

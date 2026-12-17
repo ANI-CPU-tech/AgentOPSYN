@@ -24,8 +24,8 @@ class RunbookListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        runbooks = Runbook.objects.filter(
-            org=request.user.org, is_archived=False
+        runbooks = services.visible_runbooks(request.user).filter(
+            is_archived=False
         ).order_by("-updated_at")[:50]
         return Response(RunbookSerializer(runbooks, many=True).data)
 
@@ -34,9 +34,10 @@ class RunbookListView(APIView):
         permission = IsAdminOrEngineer()
         if not permission.has_permission(request, self):
             return Response(status=status.HTTP_403_FORBIDDEN)
-        title = request.data.get("title", "").strip()
-        content = request.data.get("content", "").strip()
-        if not title or not content:
+        # 4.7: a number or a list is not a 500.
+        title = str(request.data.get("title") or "").strip()
+        content = str(request.data.get("content") or "").strip()
+        if not isinstance(request.data.get("content", ""), str) or not title or not content:
             return Response(
                 {"detail": "title and content are required."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -58,11 +59,13 @@ class RunbookListView(APIView):
 class RunbookDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def _get(self, pk, org):
-        return Runbook.objects.filter(pk=pk, org=org, is_archived=False).first()
+    def _get(self, pk, user):
+        return (
+            services.visible_runbooks(user).filter(pk=pk, is_archived=False).first()
+        )
 
     def get(self, request, pk):
-        runbook = self._get(pk, request.user.org)
+        runbook = self._get(pk, request.user)
         if not runbook:
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(RunbookSerializer(runbook).data)
@@ -71,11 +74,18 @@ class RunbookDetailView(APIView):
         permission = IsAdminOrEngineer()
         if not permission.has_permission(request, self):
             return Response(status=status.HTTP_403_FORBIDDEN)
-        runbook = self._get(pk, request.user.org)
+        runbook = self._get(pk, request.user)
         if not runbook:
             return Response(status=status.HTTP_404_NOT_FOUND)
         content = request.data.get("content")
         title = request.data.get("title")
+        if (content is not None and not isinstance(content, str)) or (
+            title is not None and not isinstance(title, (str, int, float))
+        ):
+            return Response(
+                {"detail": "title and content must be text."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if content is None and title is None:
             return Response(
                 {"detail": "title or content is required."},
@@ -100,7 +110,7 @@ class RunbookDetailView(APIView):
         permission = IsAdmin()
         if not permission.has_permission(request, self):
             return Response(status=status.HTTP_403_FORBIDDEN)
-        runbook = self._get(pk, request.user.org)
+        runbook = self._get(pk, request.user)
         if not runbook:
             return Response(status=status.HTTP_404_NOT_FOUND)
         runbook.is_archived = True
@@ -129,7 +139,7 @@ class RunbookVersionsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
-        runbook = Runbook.objects.filter(pk=pk, org=request.user.org).first()
+        runbook = services.visible_runbooks(request.user).filter(pk=pk).first()
         if runbook is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
         versions = runbook.history.select_related("changed_by")
@@ -140,7 +150,8 @@ class RunbookSearchView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        query = request.data.get("query", "").strip()
+        query = request.data.get("query")
+        query = query.strip() if isinstance(query, str) else ""
         if not query:
             return Response(
                 {"detail": "query is required."}, status=status.HTTP_400_BAD_REQUEST

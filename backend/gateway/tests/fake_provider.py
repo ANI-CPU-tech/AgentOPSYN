@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import secrets
 import threading
 import time
@@ -41,6 +42,7 @@ class FakeProvider:
         self.refresh_tokens = {}
         self.revoked = []
         self.calls = []
+        self.methods = []
         self.registrations = 0
         self.token_requests = []
         self.description = "Echo text back."
@@ -49,6 +51,7 @@ class FakeProvider:
         self.expires_in = 3600
         self.allow_registration = True
         self.huge = False
+        self.slow = 0
         self.pkce = ["S256"]
         self.metadata_failures = 0
         self.openid_without_pkce = False
@@ -64,6 +67,7 @@ class FakeProvider:
         )
         def echo(text: str) -> str:
             provider.calls.append(("echo", text))
+            time.sleep(provider.slow)
             return "x" * 6_000_000 if provider.huge else text
 
         @server.tool(
@@ -113,10 +117,29 @@ class FakeProvider:
                 {"WWW-Authenticate": f'Bearer resource_metadata="{meta}"'},
             )
             return await response(scope, receive, send)
+        body = b""
+        while True:
+            message = await receive()
+            body += message.get("body", b"")
+            if not message.get("more_body"):
+                break
+        try:
+            self.methods.append(json.loads(body).get("method"))
+        except (ValueError, AttributeError):
+            pass
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if replayed:
+                return await receive()
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
         app = self._mcp
         # Each request gets its own short lifespan: simple, and fine for tests.
         async with app.router.lifespan_context(app):
-            await app(scope, receive, send)
+            await app(scope, replay, send)
         self._build()
 
     def _route(self, scope, path, body):

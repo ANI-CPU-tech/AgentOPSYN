@@ -101,6 +101,42 @@ Production setup, backups, restore, and deploy are in [OPERATIONS.md](OPERATIONS
 Search quality can be measured with `python manage.py benchmark_search` where
 the real bge-m3 model is available.
 
+## End-to-end run (Phase 7)
+
+```bash
+scripts/e2e.sh test     # 12 scenarios, Chromium, about 3 minutes
+scripts/e2e.sh layout   # 5.7: 11 pages at 390/768/1440 in Chromium, Firefox, WebKit (Docker image)
+scripts/e2e.sh stop     # stops the e2e containers; never use `down -v`
+```
+
+It is a separate Compose project (`runwise-e2e`, ports 18000 and 13000) with
+its own database, so your development data is never touched. Only the AI
+model, the search model and the tool server are stand-ins (`e2e/standins.py`).
+Each run clears the e2e project's Django cache so sign-up limits start fresh.
+`E2E_PROJECT=name scripts/e2e.sh test` uses another project and database, for
+example to repeat the CI job from a clean clone.
+
+## Production file behind HTTPS (6.5)
+
+```bash
+scripts/prod-check.sh test   # build docker-compose.prod.yml, put Caddy (HTTPS) in front, check it
+scripts/prod-check.sh stop   # never use `down -v`
+```
+
+It runs `docker-compose.prod.yml` with DEBUG off as Compose project
+`runwise-prod`, at https://localhost:18443 (Caddy's own certificate, so the
+browser warns). Its settings are made once in `e2e/.prod.env` (git ignores it).
+The check covers ready, HSTS, the https redirect, the host check, a secure
+sign-in cookie, a reload staying signed in, a document becoming searchable, an
+answer with a source, and sign-out. With DEBUG off only public https tool
+servers are allowed, so tool calls are covered by the e2e run instead.
+
+## Search model service (6.2)
+
+Compose runs `embedder`, the only copy of bge-m3 (about 1.9 GB). Web, worker
+and agent call it at `EMBEDDING_URL`. Set `EMBEDDING_URL=` (empty) to load the
+model in each process instead.
+
 ## Common problems
 
 | Problem | Cause or fix |

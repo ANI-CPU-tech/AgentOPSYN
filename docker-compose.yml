@@ -6,6 +6,9 @@ x-backend: &backend
     - model_cache:/home/app/.cache/huggingface
   env_file:
     - ./backend/.env
+  environment:
+    # 6.2: one shared search model. Set EMBEDDING_URL= (empty) to load it in each process.
+    EMBEDDING_URL: ${EMBEDDING_URL-http://embedder:8001}
   depends_on:
     db:
       condition: service_healthy
@@ -18,7 +21,7 @@ x-backend: &backend
 
 services:
   db:
-    image: ankane/pgvector:latest
+    image: ankane/pgvector:latest@sha256:956744bd14e9cbdf639c61c2a2a7c7c2c48a9c8cdd42f7de4ac034f4e96b90f8  # 6.3: PostgreSQL 15.4; change only with a tested dump and restore
     container_name: agentopsyn_db
     restart: always
     environment:
@@ -42,9 +45,36 @@ services:
       timeout: 3s
       retries: 20
 
+  # Daily database dump into ./backups, outside Docker's volumes (keeps 14).
+  # `docker compose down -v` deleted the database volume on 2026-12-09; these
+  # files survive that.
+  backup:
+    image: ankane/pgvector:latest@sha256:956744bd14e9cbdf639c61c2a2a7c7c2c48a9c8cdd42f7de4ac034f4e96b90f8  # 6.3: PostgreSQL 15.4; change only with a tested dump and restore
+    container_name: agentopsyn_backup
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_NAME: ${DB_NAME:-agentopsyn_db}
+      DB_USER: ${DB_USER:-agentopsyn_user}
+      DB_PASSWORD: "${DB_PASSWORD:?Run 'ln -s backend/.env .env' first}"
+    volumes:
+      - ./scripts:/scripts:ro
+      - ./backups:/backups
+    entrypoint:
+      - /bin/bash
+      - -c
+      - "while true; do /scripts/backup.sh /backups || echo 'Backup failed'; sleep 86400; done"
+    depends_on:
+      db:
+        condition: service_healthy
+
   redis:
     image: redis:7
     container_name: agentopsyn_redis
+    # The queue survives a recreated container (1.11).
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
@@ -81,6 +111,19 @@ services:
     container_name: agentopsyn_agent
     command: celery -A backend worker -l info -Q agent -P threads -c 4 -n agent@%h
 
+  # 6.2: the only copy of the search model (about 1.9 GB). Web, worker and
+  # agent call it over the internal network. No sign-in, so never publish it.
+  embedder:
+    <<: *backend
+    container_name: agentopsyn_embedder
+    command: python manage.py embed_server --port 8001
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 600s
+
   scheduler:
     <<: *backend
     container_name: agentopsyn_scheduler
@@ -104,3 +147,4 @@ services:
 volumes:
   postgres_data:
   model_cache:
+  redis_data:

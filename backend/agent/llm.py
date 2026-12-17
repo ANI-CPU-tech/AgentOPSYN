@@ -17,6 +17,7 @@ from .models import LlmUsage
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 4
+MAX_REPLY_TOKENS = 4000
 # Groq's words when the model wrote a bad tool call or reply. Asking again helps.
 BAD_REPLY = (
     "did not call a tool",
@@ -128,6 +129,7 @@ def complete(
         }
     if "gpt-oss" in settings.AI_MODEL:
         extra["reasoning_effort"] = "low"
+    grown = False
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
         check_org_limits(org_id)
@@ -160,7 +162,19 @@ def complete(
                     **extra,
                 )
                 _save_usage(litellm, org_id, run, reply)
-            return reply.choices[0].message
+            choice = reply.choices[0]
+            message = choice.message
+            cut = getattr(choice, "finish_reason", None) == "length"
+            empty = not (message.content or "").strip() and not getattr(
+                message, "tool_calls", None
+            )
+            if (cut or empty) and not grown and attempt < MAX_ATTEMPTS:
+                # Reasoning tokens count towards max_tokens, so a long answer can
+                # be cut off or come back empty. Ask once more with more room.
+                grown = True
+                max_tokens = min(max_tokens * 2, MAX_REPLY_TOKENS)
+                continue
+            return message
         except litellm.RateLimitError as exc:
             # A waiting time longer than we have means the daily limit is used up.
             wait = _retry_wait(exc, attempt) + 0.5

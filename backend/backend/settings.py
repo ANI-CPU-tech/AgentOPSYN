@@ -115,6 +115,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "backend.middleware.HealthCheckMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -144,7 +145,7 @@ TEMPLATES = [
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "accounts.authentication.EndableJWTAuthentication",
         # VS Code uses a personal key. It has exactly the same role and company.
         "integrations.authentication.APIKeyAuthentication",
     ),
@@ -192,17 +193,22 @@ OPA_URL = os.getenv("OPA_URL", "http://opa:8181").rstrip("/")
 # Local test servers that may skip the https and private-address rules.
 # Ignored in production.
 DEBUG_MCP_HOSTS = env_list("DEBUG_MCP_HOSTS") if DEBUG else []
+# 3.5: one limit for every request to an MCP server, in seconds.
+MCP_TIMEOUT_SECONDS = int(os.getenv("MCP_TIMEOUT_SECONDS", "60"))
 
 FERNET_KEY = os.getenv("FERNET_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 # AI model, called through LiteLLM. "groq/..." uses GROQ_API_KEY.
-AI_MODEL = os.getenv("AI_MODEL", "groq/openai/gpt-oss-20b")
+# D26: gpt-oss-120b; the 20b model failed Groq's reply parsing (B31).
+AI_MODEL = os.getenv("AI_MODEL", "groq/openai/gpt-oss-120b")
 AI_API_KEY = os.getenv("AI_API_KEY") or GROQ_API_KEY
 AI_API_BASE = os.getenv("AI_API_BASE") or None
 # Groq's free plan allows 8,000 tokens per minute, so one request must stay small.
 AI_MAX_PROMPT_CHARS = int(os.getenv("AI_MAX_PROMPT_CHARS", "16000"))
 AI_REQUEST_TIMEOUT_SECONDS = int(os.getenv("AI_REQUEST_TIMEOUT_SECONDS", "45"))
+# 3.6: a tool permission request in the chat ends after this many hours.
+PERMISSION_MAX_HOURS = int(os.getenv("PERMISSION_MAX_HOURS", "24"))
 AI_RUN_MAX_SECONDS = int(os.getenv("AI_RUN_MAX_SECONDS", "240"))
 AI_RUN_MAX_TOKENS = int(os.getenv("AI_RUN_MAX_TOKENS", "40000"))
 AI_RUN_MAX_COST_USD = Decimal(os.getenv("AI_RUN_MAX_COST_USD", "0.05"))
@@ -211,6 +217,8 @@ AI_ORG_DAILY_MAX_TOKENS = int(os.getenv("AI_ORG_DAILY_MAX_TOKENS", "200000"))
 AI_ORG_DAILY_MAX_COST_USD = Decimal(os.getenv("AI_ORG_DAILY_MAX_COST_USD", "1"))
 AI_USER_MAX_ACTIVE_RUNS = int(os.getenv("AI_USER_MAX_ACTIVE_RUNS", "2"))
 AI_ORG_MAX_ALERT_RUNS_PER_HOUR = int(os.getenv("AI_ORG_MAX_ALERT_RUNS_PER_HOUR", "10"))
+# A question no worker started within this time ends with a clear reason.
+AI_QUEUE_MAX_SECONDS = int(os.getenv("AI_QUEUE_MAX_SECONDS", "600"))
 
 # Approved actions. Retries are only used for actions known to be repeatable.
 ACTION_MAX_TRIES = int(os.getenv("ACTION_MAX_TRIES", "3"))
@@ -237,6 +245,11 @@ PAGING_SLACK_WEBHOOK_URL = os.getenv("PAGING_SLACK_WEBHOOK_URL", "").strip()
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3")
 EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "1024"))
 EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "16"))
+# 6.2: when set, web, worker and agent ask this service instead of each
+# loading their own 1.9 GB copy of the model. Empty: load it in-process.
+# Tests use in-process stand-ins, never the running service.
+EMBEDDING_URL = "" if TESTING else os.getenv("EMBEDDING_URL", "").rstrip("/")
+EMBEDDING_TIMEOUT_SECONDS = int(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "120"))
 KNOWLEDGE_VECTOR_CANDIDATES = int(os.getenv("KNOWLEDGE_VECTOR_CANDIDATES", "50"))
 KNOWLEDGE_KEYWORD_CANDIDATES = int(os.getenv("KNOWLEDGE_KEYWORD_CANDIDATES", "50"))
 KNOWLEDGE_RRF_K = int(os.getenv("KNOWLEDGE_RRF_K", "60"))
@@ -267,6 +280,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "agent.tasks.restart_stuck_runs",
         "schedule": crontab(),
     },
+    "requeue-unembedded": {
+        "task": "knowledge.tasks.requeue_unembedded",
+        "schedule": crontab(minute="*/10"),
+    },
     "recover-stuck-actions": {
         "task": "approvals.executor.recover_stuck_actions",
         "schedule": crontab(minute="*/5"),
@@ -277,6 +294,9 @@ CELERY_TASK_ROUTES = {"agent.tasks.run_agent": {"queue": "agent"}}
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
+
+# 4.1: an admin's reset link works once, for this many seconds.
+PASSWORD_RESET_TIMEOUT = int(os.getenv("PASSWORD_RESET_TIMEOUT", 60 * 60 * 24))
 
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -319,6 +339,8 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = "static/"
+# 6.4: `manage.py collectstatic` puts admin styles here for the web server.
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field

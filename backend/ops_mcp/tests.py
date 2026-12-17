@@ -168,6 +168,16 @@ class KubernetesTests(SimpleTestCase):
         self.assertEqual(
             patch[2]["spec"]["template"]["spec"]["containers"][0]["image"], "api:3"
         )
+        # 2.8: the earlier revisions can be read first, so a rollback can name one.
+        with mock.patch.dict(
+            os.environ,
+            {"OPS_ALLOWED_NAMESPACES": "prod", "OPS_ALLOWED_DEPLOYMENTS": "prod/api"},
+            clear=False,
+        ), mock.patch.object(actions, "_k8s_request", side_effect=fake):
+            listed = actions.list_deployment_revisions("api", "prod")
+        self.assertEqual(
+            listed, {"current_revision": 4, "earlier": [{"revision": 3, "images": ["api:3"]}]}
+        )
 
 
 class ServerTests(SimpleTestCase):
@@ -177,6 +187,7 @@ class ServerTests(SimpleTestCase):
             set(tools),
             {
                 "get_deployment_status",
+                "list_deployment_revisions",
                 "restart_deployment",
                 "scale_deployment",
                 "rollback_deployment",
@@ -185,6 +196,7 @@ class ServerTests(SimpleTestCase):
             },
         )
         self.assertTrue(tools["get_deployment_status"].annotations.read_only_hint)
+        self.assertTrue(tools["list_deployment_revisions"].annotations.read_only_hint)
         self.assertTrue(tools["restart_deployment"].annotations.destructive_hint)
 
     def test_refused_action_is_safe(self):

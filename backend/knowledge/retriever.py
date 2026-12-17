@@ -6,6 +6,7 @@ works even before a runbook has been embedded, so a new fix is searchable at
 once; the vector part improves as the worker catches up.
 """
 
+import json
 import logging
 import math
 from typing import List
@@ -131,28 +132,44 @@ def _vector_candidates(query_vector, org_id, limit, repo_name):
 
 
 def _keyword_candidates(query, org_id, limit, repo_name):
+    """Documents that share any meaningful word with the query, best first.
+
+    English stemming drops words such as "why" and "is", and matching any word
+    (not every word) lets a normal question find a document. Ranking still
+    puts documents that share more words first.
+    """
     filt, params = _runbook_filter(repo_name)
     with connection.cursor() as cursor:
         cursor.execute(
             f"""
+            WITH q AS (
+                SELECT replace(
+                    plainto_tsquery('english', %s)::text, '&', '|'
+                )::tsquery AS query
+            )
             SELECT e.id, e.context_chunk, e.chunk_index, e.event_id, e.runbook_id,
                    e.embedding_v2,
-                   ts_rank_cd(
-                       to_tsvector('simple', e.context_chunk),
-                       plainto_tsquery('simple', %s)
-                   ) AS rank
+                   ts_rank_cd(to_tsvector('english', e.context_chunk), q.query)
+                       AS rank
             FROM knowledge_embedding e
+            CROSS JOIN q
             LEFT JOIN runbooks_runbook r ON r.id = e.runbook_id
             WHERE e.org_id = %s
-              AND to_tsvector('simple', e.context_chunk)
-                  @@ plainto_tsquery('simple', %s)
+              AND to_tsvector('english', e.context_chunk) @@ q.query
             {filt}
             ORDER BY rank DESC
             LIMIT %s
             """,
-            [query, org_id, query, *params, limit],
+            [query, org_id, *params, limit],
         )
         return cursor.fetchall()
+
+
+def _vector(value):
+    # Raw SQL returns pgvector values as text such as "[0.1,0.2]".
+    if value is None:
+        return None
+    return json.loads(value) if isinstance(value, str) else [float(v) for v in value]
 
 
 def _row(row, similarity=None):
@@ -162,7 +179,7 @@ def _row(row, similarity=None):
         "chunk_index": row[2],
         "event_id": str(row[3]) if row[3] else None,
         "runbook_id": str(row[4]) if row[4] else None,
-        "vector": list(row[5]) if row[5] is not None else None,
+        "vector": _vector(row[5]),
         "similarity": float(similarity) if similarity is not None else None,
     }
 

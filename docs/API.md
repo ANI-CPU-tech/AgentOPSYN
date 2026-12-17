@@ -9,7 +9,7 @@ and role checks.
 | Method | Path | Who | Purpose |
 |---|---|---|---|
 | GET | `health/` | Public | Process is alive; no database |
-| GET | `ready/` | Public | Database and cache answer; 503 when not |
+| GET | `ready/` | Public | Database, cache and OPA answer (503 when not); also `workers: {agent, celery}` heartbeats. Both health paths skip the host check and https redirect |
 | POST | `auth/register/`, `auth/login/` | Public | Create account (`org_name` or `invite_code`); log in. Sets the renewal cookie |
 | POST | `auth/token/refresh/` | Cookie + `X-Requested-With: XMLHttpRequest` | Get new login token |
 | POST | `auth/logout/` | Cookie + same header | Cancel the session |
@@ -68,6 +68,31 @@ and role checks.
 | POST | `mcp/tools/<id>/call/` | Any user | Run an allowed tier 0 tool |
 | GET | `mcp/audit/`, `mcp/audit/verify/` | Admin | Read history; check for tampering |
 | GET | `mcp/client-metadata.json` | Public | Our app details for sign-in services |
+
+## Added 2026-12-17 (branch `fix/end-to-end`)
+
+| Method | Path | Who | Purpose |
+|---|---|---|---|
+| POST | `query/` | Logged in | Also takes `conversation` (UUID of the person's own chat); unknown is 400 "Unknown chat." |
+| GET | `query/waiting/` | Logged in | The person's own questions waiting for them to allow a tool, with `ends_at` |
+| GET | `usage/` | Logged in | AI tokens and cost for the last 24 hours, limits, and the model |
+| POST | `mcp/servers/<id>/tools/review/` | Admin | `{tools: [{id, fingerprint}], allowed, risk_tier}`; one audit entry per tool; returns `reviewed` and per-tool `errors` |
+| GET | `knowledge/documents/` | Logged in | Company documents with `searchable` |
+| DELETE | `knowledge/documents/<id>/` | Admin, engineer | Remove a document and its search chunks |
+| POST | `embeddings/ingest/` | Admin, engineer | `{label, text}`; the same label replaces the old text |
+| GET/POST | `auth/teams/` | GET everyone, POST admin | Duplicate repository is 400 |
+| POST | `auth/users/<id>/team/` | Self, or admin for anyone | `{team_id}`; empty leaves the team |
+| POST | `auth/logout/` | Logged in | Also ends the access token at once (S15) |
+| POST | `webhook-endpoints/<id>/test/` | Admin | Datadog only: sends a sample alert through the real intake; `{detail, run_id}` (`run_id` null with the reason when no investigation started) |
+| GET | `auth/users/` | Admin | Company members with role, team, active, last sign-in |
+| PATCH | `auth/users/<id>/` | Admin | `{role}`; the last active admin cannot be demoted (400) |
+| DELETE | `auth/users/<id>/` | Admin | Deactivates the person (history kept), revokes their API keys, ends every sign-in |
+| POST | `auth/users/<id>/reset-link/` | Admin | One-time link to `/reset`, valid `PASSWORD_RESET_TIMEOUT` seconds |
+| POST | `auth/password/` | Logged in | `{current_password, new_password}`; ends other sign-ins, returns a fresh `access` |
+| POST | `auth/password/reset/` | Public | `{uid, token, new_password}` from the reset link; 204 |
+
+Changed fields: run `waiting`, `elapsed_seconds`; action `page_result`, `warnings`;
+MCP tool `differs_at`, `differs_for`; server `tool_count.needs_admin`.
 
 Gateway errors look like `{"detail": "...", "code": "needs_sign_in"}`.
 

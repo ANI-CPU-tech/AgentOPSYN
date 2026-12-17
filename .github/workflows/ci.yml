@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       db:
-        image: ankane/pgvector:latest
+        image: ankane/pgvector:latest@sha256:956744bd14e9cbdf639c61c2a2a7c7c2c48a9c8cdd42f7de4ac034f4e96b90f8  # 6.3: PostgreSQL 15.4; change only with a tested dump and restore
         env:
           POSTGRES_DB: agentopsyn_db
           POSTGRES_USER: postgres
@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
@@ -108,3 +108,39 @@ jobs:
           tags: agentopsyn-frontend:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Phase 7: the 12 end-to-end scenarios on the real stack, with stand-ins only
+  # for the AI model, the search model and the tool server.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Settings for a throwaway stack
+        run: |
+          cp backend/.env.example backend/.env
+          python3 - <<'PY'
+          import base64, os, re, secrets
+          p = "backend/.env"
+          s = open(p).read()
+          values = {
+              "SECRET_KEY": secrets.token_urlsafe(50),
+              "FERNET_KEY": base64.urlsafe_b64encode(os.urandom(32)).decode(),
+              "DB_PASSWORD": secrets.token_urlsafe(16),
+          }
+          for key, value in values.items():
+              s = re.sub(rf"^{key}=.*$", f"{key}={value}", s, flags=re.M)
+          open(p, "w").write(s)
+          PY
+      - name: Install Playwright
+        working-directory: e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Run the scenarios
+        run: scripts/e2e.sh test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-results
+          path: e2e/test-results

@@ -86,6 +86,25 @@ def create_draft_from_action(action):
 
 
 def publish(runbook, user):
+    """Publish a draft. A proposed update becomes the next version of its parent."""
+    parent = runbook.parent
+    if runbook.status == "draft" and parent is not None and not parent.is_archived:
+        with transaction.atomic():
+            updated = update_runbook(
+                parent,
+                content=runbook.content,
+                user=user,
+                note=f"Applied proposed update {runbook.pk}",
+            )
+            Runbook.objects.filter(pk=runbook.pk).update(
+                status="archived", is_archived=True, reviewed_by=user,
+                reviewed_at=timezone.now(),
+            )
+            Runbook.objects.filter(pk=updated.pk).update(
+                reviewed_by=user, reviewed_at=timezone.now()
+            )
+            updated.refresh_from_db()
+            return updated
     with transaction.atomic():
         locked = Runbook.objects.select_for_update().get(pk=runbook.pk)
         locked.status = "published"
@@ -97,10 +116,26 @@ def publish(runbook, user):
 
 
 def link_verified_fix(action, success):
-    """Update success scores and create a draft only for a verified success."""
+    """Update success scores and create a draft only for a verified success.
+
+    A change that ran with no check (or a skipped check) teaches nothing (2.6).
+    """
     runbook = action.runbook
+    checked = (action.verification or {}).get("status") == "passed"
+    if success and not checked:
+        return runbook
     if runbook is None and success:
         runbook = create_draft_from_action(action)
     if runbook is not None:
         runbook.record_outcome(success)
     return runbook
+
+
+def visible_runbooks(user):
+    """Runbooks this person may see. Drafts are private to their author and admins."""
+    from django.db.models import Q
+
+    runbooks = Runbook.objects.filter(org=user.org)
+    if user.role != "admin":
+        runbooks = runbooks.filter(~Q(status="draft") | Q(created_by=user))
+    return runbooks

@@ -1,8 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { ChatIcon, LinkIcon, PlusIcon, TrashIcon, WebhookIcon } from '@/components/icons';
-import { Badge, buttonClass, Callout, ConfirmBar, EmptyState, Field, inputClass, LoadingState, Notice, Panel, SecretValue, Spinner } from '@/components/ui';
+import { Badge, buttonClass, Callout, CodeBlock, ConfirmBar, EmptyState, Field, inputClass, LoadingState, Notice, Panel, SecretValue, Spinner } from '@/components/ui';
 import { relativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { api, errorText } from '@/utils/api';
@@ -29,8 +30,32 @@ const SOURCES: Record<Source, { label: string; setup: string }> = {
   github: { label: 'GitHub', setup: 'In the repository, open Settings › Webhooks. Paste the address as the Payload URL, choose application/json, and paste the secret.' },
   jira: { label: 'Jira', setup: 'In Jira, open System › WebHooks. Paste the address as the URL and the secret as the Secret.' },
   slack: { label: 'Slack', setup: 'In your Slack app, paste the address as the Request URL for both the /opsyn slash command and Event Subscriptions. The signing secret is under Basic Information.' },
-  datadog: { label: 'Datadog', setup: 'In the Datadog webhook, paste the address as the URL and add a custom header X-AgentOPSYN-Token with the secret.' },
+  datadog: {
+    label: 'Datadog',
+    setup: 'In Datadog, open Integrations › Webhooks and add a webhook. Paste the address as the URL, paste the payload below, and under Custom Headers add {"X-AgentOPSYN-Token": "<the secret>"}. Then mention @webhook-<name> in a monitor.',
+  },
 };
+
+// 4.5: the fields our Datadog reader uses, as Datadog template variables.
+const DATADOG_PAYLOAD = `{
+  "id": "$ID",
+  "title": "$EVENT_TITLE",
+  "body": "$EVENT_MSG",
+  "alert_transition": "$ALERT_TRANSITION",
+  "priority": "$PRIORITY",
+  "tags": "$TAGS",
+  "url": "$LINK",
+  "last_updated": "$LAST_UPDATED"
+}`;
+
+function DatadogPayload() {
+  return (
+    <div className="mt-2 space-y-1">
+      <p className="text-xs font-medium">Datadog payload</p>
+      <CodeBlock label="Datadog payload">{DATADOG_PAYLOAD}</CodeBlock>
+    </div>
+  );
+}
 
 const sourceLabel = (source: string) => SOURCES[source as Source]?.label ?? source;
 
@@ -52,6 +77,7 @@ function Webhooks() {
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [busy, setBusy] = useState('');
+  const [testRun, setTestRun] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -96,6 +122,13 @@ function Webhooks() {
     });
   };
 
+  const sendTestAlert = (endpoint: Endpoint) =>
+    act(`test-${endpoint.id}`, async () => {
+      const reply = await api<{ detail: string; run_id: string | null }>(`/webhook-endpoints/${endpoint.id}/test/`, 'POST');
+      setTestRun(reply.run_id);
+      return reply.detail;
+    });
+
   const removeEndpoint = (endpoint: Endpoint) =>
     act(`remove-${endpoint.id}`, async () => {
       await api(`/webhook-endpoints/${endpoint.id}/`, 'DELETE');
@@ -123,10 +156,17 @@ function Webhooks() {
     <>
       <Notice text={error} />
       <Notice text={info} kind="success" />
+      {testRun && (
+        <p className="text-sm">
+          <Link href="/alerts" className="font-medium text-primary hover:underline">
+            See it on the Alerts page
+          </Link>
+        </p>
+      )}
 
       <Panel title="Alert addresses" icon={<WebhookIcon />}>
         <p className="mb-4 text-sm text-muted-foreground">
-          Each provider sends to its own address, signed with a secret. GitHub, Jira and Datadog alerts start an investigation. Slack questions use the linked person&apos;s own role.
+          Each provider sends to its own address, signed with a secret. Datadog alerts start an investigation once an admin chooses an alert account on the Connectors page. GitHub and Jira events are saved and can be searched, but they do not start one. Slack questions use the linked person&apos;s own role.
         </p>
         <form onSubmit={createEndpoint} className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <Field label="Provider" className="sm:w-44">
@@ -154,6 +194,7 @@ function Webhooks() {
           <div className="mt-4">
             <Callout tone="success" icon={<LinkIcon />} title={`${SOURCES[created.source].label} address is ready`}>
               <p className="mb-3">{SOURCES[created.source].setup}</p>
+              {created.source === 'datadog' && <DatadogPayload />}
               <div className="space-y-2">
                 <SecretValue value={addressOf(created.id)} label="Address" />
                 {created.secret && (
@@ -186,7 +227,20 @@ function Webhooks() {
                         <span className="text-xs font-normal text-muted-foreground">since {relativeTime(endpoint.created_at)}</span>
                       </p>
                       <SecretValue value={addressOf(endpoint.id)} label={`${sourceLabel(endpoint.source)} address`} />
+                      {endpoint.source === 'datadog' && (
+                        <details className="text-sm">
+                          <summary className="cursor-pointer text-muted-foreground">Setup and payload</summary>
+                          <p className="mt-2">{SOURCES.datadog.setup}</p>
+                          <DatadogPayload />
+                        </details>
+                      )}
                     </div>
+                    {endpoint.source === 'datadog' && endpoint.is_active && (
+                      <button type="button" onClick={() => sendTestAlert(endpoint)} disabled={busy !== ''} className={buttonClass('secondary', 'sm')}>
+                        {busy === `test-${endpoint.id}` && <Spinner />}
+                        Send test alert
+                      </button>
+                    )}
                     {confirming !== endpoint.id && (
                       <button type="button" onClick={() => setConfirming(endpoint.id)} disabled={busy !== ''} className={buttonClass('ghost', 'sm')} aria-label={`Remove ${sourceLabel(endpoint.source)} address`}>
                         <TrashIcon />

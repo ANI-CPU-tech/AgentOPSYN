@@ -282,6 +282,79 @@ class PermissionTests(GatewayTestCase):
         self.assertEqual(self.call(self.engineer, hidden).status_code, 404)
 
 
+class FirstSignInTests(GatewayTestCase):
+    def test_admin_first_sign_in_loads_the_tools(self):
+        # 3.3: before, the connector had no tools until "Load tools" was clicked.
+        server = self.add_server()
+        self.assertFalse(McpTool.objects.filter(server=server).exists())
+        self.connect(self.admin, server)
+        server.refresh_from_db()
+        self.assertIsNotNone(server.tools_synced_at)
+        self.assertTrue(McpTool.objects.filter(server=server, status="new").exists())
+
+    def test_engineer_sign_in_does_not_load_tools(self):
+        server = self.add_server()
+        self.connect(self.engineer, server)
+        self.assertFalse(McpTool.objects.filter(server=server).exists())
+
+
+class BulkReviewTests(GatewayTestCase):
+    def synced(self):
+        server = self.add_server()
+        self.connect(self.admin, server)
+        self.api(self.admin).post(f"/api/mcp/servers/{server.id}/sync-tools/")
+        return server, list(McpTool.objects.filter(server=server))
+
+    def test_admin_reviews_many_tools_with_one_audit_entry_each(self):
+        server, tools = self.synced()
+        reads = [t for t in tools if t.annotations.get("read_only_hint")]
+        body = {
+            "tools": [{"id": str(t.id), "fingerprint": t.fingerprint} for t in reads],
+            "allowed": True,
+            "risk_tier": 0,
+        }
+        reply = self.api(self.admin).post(
+            f"/api/mcp/servers/{server.id}/tools/review/", body, format="json"
+        )
+        self.assertEqual(reply.status_code, 200, reply.data)
+        self.assertEqual(len(reply.data["reviewed"]), len(reads))
+        self.assertEqual(reply.data["errors"], [])
+        for tool in reads:
+            tool.refresh_from_db()
+            self.assertEqual((tool.status, tool.allowed, tool.risk_tier), ("reviewed", True, 0))
+        self.assertEqual(
+            AuditEntry.objects.filter(event="tool_reviewed").count(), len(reads)
+        )
+
+    def test_destructive_and_changed_tools_are_reported_not_hidden(self):
+        server, tools = self.synced()
+        stale = [t for t in tools if not t.annotations.get("destructive_hint")][0]
+        body = {
+            "tools": [{"id": str(stale.id), "fingerprint": "old"}]
+            + [{"id": str(t.id), "fingerprint": t.fingerprint} for t in tools if t != stale],
+            "allowed": True,
+            "risk_tier": 0,
+        }
+        reply = self.api(self.admin).post(
+            f"/api/mcp/servers/{server.id}/tools/review/", body, format="json"
+        )
+        self.assertEqual(reply.status_code, 200)
+        reasons = " ".join(e["detail"] for e in reply.data["errors"])
+        self.assertIn("changed while you were looking", reasons)
+        self.assertIn("destructive", reasons)
+
+    def test_only_admins_of_this_company(self):
+        server, tools = self.synced()
+        body = {"tools": [{"id": str(tools[0].id), "fingerprint": tools[0].fingerprint}],
+                "allowed": True, "risk_tier": 1}
+        path = f"/api/mcp/servers/{server.id}/tools/review/"
+        self.assertEqual(self.api(self.engineer).post(path, body, format="json").status_code, 403)
+        self.assertEqual(self.api(self.outsider).post(path, body, format="json").status_code, 404)
+        self.assertEqual(
+            self.api(self.admin).post(path, {**body, "tools": []}, format="json").status_code, 400
+        )
+
+
 class ToolCallTests(GatewayTestCase):
     def test_read_only_call_runs_and_is_audited(self):
         tool = self.ready_tool()
@@ -331,8 +404,48 @@ class ToolCallTests(GatewayTestCase):
         reply = self.call(self.admin, tool)
         self.assertEqual(reply.data["code"], "tool_changed")
         self.assertEqual(self.provider.calls, [])
+        # 3.4: refused for this person; the company-wide state waits for an
+        # admin's reload, and the admin can see who saw the difference.
         tool.refresh_from_db()
-        self.assertEqual((tool.status, tool.allowed), ("changed", False))
+        self.assertEqual((tool.status, tool.allowed), ("reviewed", True))
+        self.assertEqual(tool.differs_for, self.admin.email)
+        self.assertEqual(
+            AuditEntry.objects.filter(event="failed", tool_name="echo").count(), 1
+        )
+        self.api(self.admin).post(f"/api/mcp/servers/{tool.server_id}/sync-tools/")
+        tool.refresh_from_db()
+        self.assertEqual((tool.status, tool.allowed, tool.differs_at), ("changed", False, None))
+
+    def test_one_run_lists_tools_once(self):
+        # 3.8: a run's read calls reuse the tool list; the changed-tool check still runs.
+        from agent.models import AgentRun
+
+        tool = self.ready_tool()
+        run = AgentRun.objects.create(
+            org=self.org, user=self.admin, trigger="question", input_text="q"
+        )
+        self.provider.methods.clear()
+        for text in ("a", "b", "c"):
+            result = service.call_tool(self.admin, tool, {"text": text}, read_only=True, run=run)
+            self.assertFalse(result.is_error)
+        self.assertEqual(self.provider.methods.count("tools/list"), 1, self.provider.methods)
+        self.assertEqual([c[1] for c in self.provider.calls], ["a", "b", "c"])
+
+        # Another run, or a call outside a run, lists again.
+        other = AgentRun.objects.create(
+            org=self.org, user=self.admin, trigger="question", input_text="q"
+        )
+        service.call_tool(self.admin, tool, {"text": "d"}, read_only=True, run=other)
+        service.call_tool(self.admin, tool, {"text": "e"}, read_only=True)
+        self.assertEqual(self.provider.methods.count("tools/list"), 3)
+
+        # A reload that changes the reviewed tool is still caught within the run.
+        McpTool.objects.filter(pk=tool.pk).update(fingerprint="something-else")
+        tool.refresh_from_db()
+        with self.assertRaises(GatewayError) as caught:
+            service.call_tool(self.admin, tool, {"text": "f"}, read_only=True, run=run)
+        self.assertEqual(caught.exception.code, "tool_changed")
+        self.assertNotIn(("echo", "f"), self.provider.calls)
 
     def test_sync_turns_off_changed_tools(self):
         tool = self.ready_tool()
@@ -347,6 +460,18 @@ class ToolCallTests(GatewayTestCase):
         self.assertEqual(
             self.review(tool, True, 0, fingerprint="0" * 64).data["code"], "tool_changed"
         )
+
+    def test_slow_server_is_named_with_the_time_waited(self):
+        # 3.5: one setting; the message names the server and the time.
+        tool = self.ready_tool()
+        self.provider.slow = 2
+        with override_settings(MCP_TIMEOUT_SECONDS=1):
+            reply = self.call(self.admin, tool)
+        self.assertEqual(reply.data["code"], "result_unknown")
+        self.assertIn("Fake did not answer within 1 seconds", reply.data["detail"])
+
+    def test_default_limit_is_sixty_seconds(self):
+        self.assertEqual(net.timeout_seconds(), 60)
 
     def test_bad_inputs_do_not_run(self):
         tool = self.ready_tool()

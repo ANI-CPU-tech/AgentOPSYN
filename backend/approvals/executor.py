@@ -30,6 +30,15 @@ OPS_TOOLS = ("restart_deployment", "scale_deployment", "rollback_deployment")
 RETRY_SAFE = set(OPS_TOOLS)
 
 
+def ran(action):
+    """The tool ran, whatever the check said (B30, D32)."""
+    return action.executed_at is not None and action.status in (
+        "executed",
+        "failed",
+        "undo_failed",
+    )
+
+
 class ActionFailed(Exception):
     pass
 
@@ -199,18 +208,19 @@ def _verify(action, actor, tool):
         }
         wanted = (payload.get("arguments") or {}).get("replicas")
         seconds = int(getattr(settings, "ACTION_VERIFY_SECONDS", 300))
-        interval = max(1, int(getattr(settings, "ACTION_VERIFY_INTERVAL_SECONDS", 10)))
-        deadline = time.monotonic() + seconds
-        while True:
-            actual = _call_check(actor, state_tool, arguments)
-            if not isinstance(actual, dict):
-                return {"status": "not_checked", "detail": actual}
-            passed, final = _deployment_check(name, actual, wanted)
-            if passed or final or time.monotonic() + interval > deadline:
-                break
-            # A rollout takes time; reading the state at once proves nothing.
-            time.sleep(interval)
-        return {"status": "passed" if passed else "failed", "detail": actual}
+        interval = _check_interval()
+        earlier = action.verification or {}
+        started = earlier.get("started") if earlier.get("status") == "waiting" else None
+        started = started or time.time()
+        actual = _call_check(actor, state_tool, arguments)
+        if not isinstance(actual, dict):
+            return {"status": "not_checked", "detail": actual}
+        passed, final = _deployment_check(name, actual, wanted)
+        if passed or final or time.time() + interval > started + seconds:
+            return {"status": "passed" if passed else "failed", "detail": actual}
+        # A rollout takes time; reading the state at once proves nothing. Read
+        # again later from a scheduled task instead of holding a worker (2.9).
+        return {"status": "waiting", "detail": actual, "started": started}
 
     return {"status": "not_checked", "detail": "No check is configured."}
 
@@ -280,9 +290,10 @@ def _before_state(action, actor, tool):
 
 
 def _fail(action, message, retry=False):
+    kept = action.execution_result if action.executed_at else {}
     AgentAction.objects.filter(pk=action.pk).update(
         status="approved",
-        execution_result={"error": message},
+        execution_result={**(kept or {}), "error": message},
         updated_at=_now(),
     )
     action.refresh_from_db()
@@ -291,7 +302,8 @@ def _fail(action, message, retry=False):
         "success": False,
         "result": {},
         "error": message,
-        "retry": retry and _retry_safe(action),
+        # Once the tool ran, sending it again is never safe.
+        "retry": retry and _retry_safe(action) and action.executed_at is None,
     }
 
 
@@ -338,12 +350,25 @@ def execute_action(action, actor=None) -> dict:
             action.refresh_from_db()
 
     try:
-        result = service.call_tool(user, tool, arguments, approved_action=action)
+        try:
+            result = service.call_tool(user, tool, arguments, approved_action=action)
+        except GatewayError as exc:
+            if exc.code != "result_unknown":
+                raise
+            return _unknown_result(action, user, tool, str(exc))
         if result.is_error:
             raise ActionFailed("The tool reported an error.")
+        # The change ran. Saved apart from the check, so Undo stays possible (B30).
+        AgentAction.objects.filter(pk=action.pk).update(
+            executed_at=_now(), execution_result=_as_result(result), updated_at=_now()
+        )
+        action.refresh_from_db()
         verification = _verify(action, user, tool)
+        if verification.get("status") == "waiting":
+            return _check_later(action, verification)
         if verification.get("status") == "failed":
-            raise CheckFailed("The check did not show the expected result.")
+            AgentAction.objects.filter(pk=action.pk).update(verification=verification)
+            raise CheckFailed("The change ran, but the check failed.")
     except CheckFailed as exc:
         return _fail(action, str(exc))
     except NeedsSignIn as exc:
@@ -356,15 +381,104 @@ def execute_action(action, actor=None) -> dict:
         logger.exception("Action %s failed", action.pk)
         return _fail(action, "Something went wrong while running the action.", retry=True)
 
+    return _succeeded(action, user, verification)
+
+
+def _check_interval():
+    return max(1, int(getattr(settings, "ACTION_VERIFY_INTERVAL_SECONDS", 10)))
+
+
+def _check_later(action, verification):
+    AgentAction.objects.filter(pk=action.pk).update(
+        verification=verification, updated_at=_now()
+    )
+    check_action.apply_async((str(action.pk),), countdown=_check_interval())
+    return {"success": False, "waiting": True, "result": {}, "error": "", "retry": False}
+
+
+@shared_task(ignore_result=True)
+def check_action(action_id):
+    """Read the state again after a change whose rollout was still going (2.9)."""
+    action = AgentAction.objects.filter(
+        pk=action_id, status="executing", verification__status="waiting"
+    ).first()
+    if action is None:
+        return
+    lost_reply = action.verification.get("after_lost_reply", "")
+    user, tool = _actor(action), _tool(action)
+    try:
+        if user is None or tool is None:
+            raise CheckFailed("The change ran, but the check could not run.")
+        verification = _verify(action, user, tool)
+        if verification.get("status") == "waiting":
+            verification["after_lost_reply"] = lost_reply
+            _check_later(action, verification)
+            return
+        if verification.get("status") != "passed" and lost_reply:
+            raise CheckFailed(
+                f"{lost_reply} RunWISE did not send it again. Check the outside "
+                "system before trying again."
+            )
+        if verification.get("status") == "failed":
+            AgentAction.objects.filter(pk=action.pk).update(verification=verification)
+            raise CheckFailed("The change ran, but the check failed.")
+    except CheckFailed as exc:
+        message = str(exc)
+    except Exception:
+        logger.exception("Check for action %s failed", action.pk)
+        message = "The change ran, but the check could not finish."
+    else:
+        if action.executed_at is None:
+            AgentAction.objects.filter(pk=action.pk).update(executed_at=_now())
+            action.refresh_from_db()
+        _succeeded(action, user, verification)
+        return
+    _fail(action, message)
+    action.refresh_from_db()
+    _final_failure(action, message)
+
+
+def _as_result(result):
+    return {
+        "is_error": result.is_error,
+        "content": result.content,
+        "structured": result.structured,
+        "truncated": result.truncated,
+    }
+
+
+def _unknown_result(action, user, tool, message):
+    """The request was sent but no reply came. Never send it again blindly:
+    read the state, and count it as done only if the check shows it (2.1)."""
+    AgentAction.objects.filter(pk=action.pk).update(
+        execution_result={"error": message, "result_unknown": True}, updated_at=_now()
+    )
+    action.refresh_from_db()
+    try:
+        verification = _verify(action, user, tool)
+    except Exception:
+        logger.exception("Could not check action %s after a lost reply", action.pk)
+        verification = {"status": "not_checked"}
+    if verification.get("status") == "waiting":
+        verification["after_lost_reply"] = message
+        return _check_later(action, verification)
+    if verification.get("status") == "passed":
+        AgentAction.objects.filter(pk=action.pk).update(
+            executed_at=_now(), updated_at=_now()
+        )
+        action.refresh_from_db()
+        return _succeeded(action, user, verification)
+    return _fail(
+        action,
+        f"{message} RunWISE did not send it again. Check the outside system "
+        "before trying again.",
+    )
+
+
+def _succeeded(action, user, verification):
     AgentAction.objects.filter(pk=action.pk).update(
         status="executed",
-        executed_at=_now(),
-        execution_result={
-            "is_error": result.is_error,
-            "content": result.content,
-            "structured": result.structured,
-            "truncated": result.truncated,
-        },
+        executed_at=action.executed_at or _now(),
         verification=verification,
         verified_at=_now(),
         updated_at=_now(),
@@ -402,7 +516,7 @@ def _resume_run(action):
 def _final_failure(action, message):
     AgentAction.objects.filter(pk=action.pk).update(
         status="failed",
-        execution_result={"error": message},
+        execution_result={**(action.execution_result or {}), "error": message},
         updated_at=_now(),
     )
     action.refresh_from_db()
@@ -427,7 +541,7 @@ def run_action(action_id):
         result = execute_action(action)
         if result["success"]:
             return
-        if result.get("duplicate"):
+        if result.get("duplicate") or result.get("waiting"):
             return
         action.refresh_from_db()
         if not result.get("retry") or attempt + 1 >= attempts:
@@ -460,9 +574,31 @@ def recover_stuck_actions():
         "The worker stopped while running this action. The result is unknown; "
         "check the outside system before trying again."
     )
+    # An approval whose queue message was lost never started. Queue it again:
+    # only one worker can move it to executing, so it cannot run twice (2.3).
+    lost = AgentAction.objects.filter(
+        status="approved",
+        execution_started_at__isnull=True,
+        approved_at__lt=_now() - timedelta(minutes=2),
+    )
+    for pk in lost.values_list("pk", flat=True)[:100]:
+        try:
+            run_action.delay(str(pk))
+        except Exception:
+            logger.exception("Could not queue approved action %s again", pk)
+    # A scheduled re-check whose queue message was lost is scheduled again.
+    quiet = _now() - timedelta(seconds=_check_interval() * 3 + 60)
+    waiting = AgentAction.objects.filter(
+        status="executing", verification__status="waiting", updated_at__lt=quiet
+    )
+    for pk in waiting.values_list("pk", flat=True)[:100]:
+        try:
+            check_action.delay(str(pk))
+        except Exception:
+            logger.exception("Could not queue the check for action %s again", pk)
     stuck = AgentAction.objects.filter(
         status="executing", execution_started_at__lt=cutoff
-    )
+    ).exclude(verification__status="waiting", updated_at__gte=quiet)
     for action in stuck[:100]:
         changed = AgentAction.objects.filter(
             pk=action.pk, status="executing"
@@ -486,8 +622,8 @@ def recover_stuck_actions():
 def undo_action(action) -> dict:
     """Runs the stored undo exactly once. Failure pages on-call."""
     action.refresh_from_db()
-    if action.status not in ("executed", "undo_failed"):
-        return {"success": False, "error": "Only an executed action can be undone."}
+    if not ran(action):
+        return {"success": False, "error": "Only a change that ran can be undone."}
     changed = AgentAction.objects.filter(
         pk=action.pk, undo_status__in=("available", "failed")
     ).update(undo_status="running", undo_attempted_at=_now(), updated_at=_now())
@@ -548,29 +684,31 @@ def page_on_call(action, reason):
         "summary": summary,
         "reason": reason[:2000],
     }
-    url = getattr(settings, "PAGING_WEBHOOK_URL", "")
-    slack = getattr(settings, "PAGING_SLACK_WEBHOOK_URL", "")
+    # D33: one webhook. The old Slack setting is still read as that webhook.
+    url = getattr(settings, "PAGING_WEBHOOK_URL", "") or getattr(
+        settings, "PAGING_SLACK_WEBHOOK_URL", ""
+    )
+    if url.startswith("https://hooks.slack.com/"):
+        body = {"text": f"{summary}: {reason[:1500]}"}
     try:
         if url:
             response = requests.post(url, json=body, timeout=10)
             response.raise_for_status()
             result = {"sent": True, "channel": "webhook"}
-        elif slack:
-            response = requests.post(
-                slack,
-                json={"text": f"{summary}: {reason[:1500]}"},
-                timeout=10,
-            )
-            response.raise_for_status()
-            result = {"sent": True, "channel": "slack"}
         else:
             logger.warning("Paging is not configured: %s", summary)
-            result = {"sent": False, "reason": "Paging is not configured."}
+            result = {
+                "sent": False,
+                "reason": "Nobody was paged: no paging webhook is set.",
+            }
     except requests.RequestException as exc:
         logger.warning("Page failed: %s", type(exc).__name__)
-        result = {"sent": False, "reason": "Paging failed."}
+        result = {"sent": False, "reason": "Nobody was paged: the paging webhook failed."}
+    # paged_at means someone was really paged (2.4).
     AgentAction.objects.filter(pk=action.pk).update(
-        paged_at=_now(), page_result=result, updated_at=_now()
+        paged_at=_now() if result["sent"] else None,
+        page_result=result,
+        updated_at=_now(),
     )
     return result
 

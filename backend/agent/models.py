@@ -22,6 +22,8 @@ class QueryLog(models.Model):
     source = models.CharField(
         max_length=20, choices=SOURCE_CHOICES, default="dashboard"
     )
+    # Questions in one chat share this. Follow-ups see the earlier turns.
+    conversation_id = models.UUIDField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -72,6 +74,8 @@ class AgentRun(models.Model):
     error = models.TextField(blank=True, default="")
     attempts = models.PositiveSmallIntegerField(default=0)
     cancel_requested = models.BooleanField(default=False)
+    # Set while the run waits for the AI service's rate limit, for a countdown.
+    waiting_until = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)

@@ -1,0 +1,8 @@
+{
+  "name": "runwise-e2e",
+  "private": true,
+  "description": "Phase 7 end-to-end scenarios. Run with scripts/e2e.sh test.",
+  "devDependencies": {
+    "@playwright/test": "^1.58.0"
+  }
+}

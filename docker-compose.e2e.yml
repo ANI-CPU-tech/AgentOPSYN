@@ -1,0 +1,78 @@
+# Phase 7: end-to-end run. Real web, workers, scheduler, Postgres with
+# pgvector, Redis, OPA and website. Stand-ins (e2e/standins.py) replace only the
+# AI model, the search model and the outside tool server.
+#
+# It is a separate Compose project with its own database, so it never touches
+# your development data. Start it with scripts/e2e.sh.
+x-e2e-env: &e2e-env
+  AI_MODEL: openai/standin
+  AI_API_BASE: http://standins:9100/v1
+  AI_API_KEY: standin
+  EMBEDDING_URL: http://standins:9100
+  DEBUG: "True"
+  DEBUG_MCP_HOSTS: standins
+  FRONTEND_URL: http://localhost:13000
+  BACKEND_URL: http://localhost:18000
+  CORS_ALLOWED_ORIGINS: http://localhost:13000
+  ALLOWED_HOSTS: localhost,127.0.0.1,web
+  MCP_TIMEOUT_SECONDS: "5"
+  PAGING_WEBHOOK_URL: ""
+
+services:
+  standins:
+    build: ./backend
+    command: python /e2e/standins.py
+    volumes:
+      - ./e2e:/e2e:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9100/health')"]
+      interval: 3s
+      retries: 20
+
+  db:
+    container_name: !reset null
+    ports: !reset []
+  redis:
+    container_name: !reset null
+    ports: !reset []
+  opa:
+    container_name: !reset null
+  backup:
+    container_name: !reset null
+    profiles: ["off"]
+  embedder:
+    container_name: !reset null
+    profiles: ["off"]
+
+  web:
+    container_name: !reset null
+    environment: *e2e-env
+    ports: !override
+      - "127.0.0.1:18000:8000"
+  worker:
+    container_name: !reset null
+    environment: *e2e-env
+    depends_on:
+      standins:
+        condition: service_healthy
+  agent:
+    container_name: !reset null
+    environment: *e2e-env
+    depends_on:
+      standins:
+        condition: service_healthy
+  scheduler:
+    container_name: !reset null
+    environment: *e2e-env
+
+  frontend:
+    container_name: !reset null
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:18000/api
+    ports: !override
+      - "127.0.0.1:13000:3000"
+    volumes: !override
+      - ./frontend:/app
+      - /app/node_modules
+      # Its own build folder, so it never clashes with the development site.
+      - /app/.next

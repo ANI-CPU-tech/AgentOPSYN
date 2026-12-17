@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
-import { Geist, JetBrains_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import { THEME_SCRIPT } from '@/lib/theme-script';
 import './globals.css';
 
-const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] });
-const jetbrainsMono = JetBrains_Mono({ variable: '--font-jetbrains-mono', subsets: ['latin'] });
+// 6.4: fonts ship with the site, so a build needs no Google Fonts access. Both are OFL (see src/fonts).
+const geistSans = localFont({ src: '../fonts/Geist-Variable.woff2', variable: '--font-geist-sans', weight: '100 900' });
+const jetbrainsMono = localFont({ src: '../fonts/JetBrainsMono-Variable.woff2', variable: '--font-jetbrains-mono', weight: '100 800' });
 
 export const metadata: Metadata = {
   title: { default: 'RunWISE', template: '%s · RunWISE' },

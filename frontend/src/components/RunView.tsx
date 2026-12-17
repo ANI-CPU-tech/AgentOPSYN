@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, errorText } from '@/utils/api';
+import { blocks, safeUrl, type Inline } from '@/lib/answer';
 import { dateTime, riskOf } from '@/lib/format';
 import { AlertIcon, ExternalIcon, InfoIcon, ShieldIcon, ToolIcon } from './icons';
 import { Badge, buttonClass, inputClass, JsonBlock, Notice, Spinner, StatusDot } from './ui';
@@ -21,8 +22,23 @@ export interface RunAction {
   undo_result: Record<string, unknown>;
   retry_count: number;
   paged_at: string | null;
+  page_result: PageResult;
+  warnings?: ArgumentWarning[];
   rejection_reason: string;
   runbook_id: string | null;
+}
+
+interface PageResult {
+  sent?: boolean;
+  reason?: string;
+}
+
+/** D31: a change input that came from outside text, shown to the approver. */
+export interface ArgumentWarning {
+  field: string;
+  reason: string;
+  source?: string;
+  source_label?: string;
 }
 
 /** The AI wants a read-only tool the person has not allowed yet (D19). */
@@ -44,6 +60,8 @@ interface ActionStatus {
   undo_status: RunAction['undo_status'];
   undo_result: Record<string, unknown>;
   paged_at: string | null;
+  page_result: PageResult;
+  executed_at: string | null;
 }
 
 interface Source {
@@ -76,6 +94,40 @@ export interface Run extends RunSummary {
   steps: { stage: string; text: string }[];
   actions: RunAction[];
   tool_requests?: ToolRequest[];
+  /** What an unfinished run waits for (worker, AI limit, permission, approval). */
+  waiting?: { for: 'worker' | 'ai_limit' | 'permission' | 'approval'; until: string | null; detail: string } | null;
+  elapsed_seconds?: number;
+}
+
+/** Seconds left until an ISO time, updated every second. */
+function useSecondsLeft(until: string | null | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!until) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [until]);
+  return until ? Math.max(0, Math.ceil((new Date(until).getTime() - now) / 1000)) : 0;
+}
+
+const minutesAndSeconds = (total: number) => (total >= 60 ? `${Math.floor(total / 60)} min ${total % 60} s` : `${total} s`);
+
+/** Time used and what the run waits for (1.8, 1.12, 5.2). */
+function Waiting({ run }: { run: Run }) {
+  const left = useSecondsLeft(run.waiting?.for === 'ai_limit' ? run.waiting.until : null);
+  const waiting = run.waiting;
+  return (
+    <div className="space-y-2 text-sm">
+      {waiting?.for === 'worker' && <Notice text={waiting.detail} />}
+      {waiting?.for === 'ai_limit' && (
+        <p className="text-warning" aria-live="polite">
+          Waiting for the AI service&apos;s limit: {left} s left.
+        </p>
+      )}
+      {(waiting?.for === 'permission' || waiting?.for === 'approval') && <p className="text-warning">{waiting.detail}</p>}
+      {typeof run.elapsed_seconds === 'number' && <p className="text-xs text-muted-foreground">Time used: {minutesAndSeconds(run.elapsed_seconds)}</p>}
+    </div>
+  );
 }
 
 /** Still working: queued, running, or paused mid-way for tool permission (no answer yet). */
@@ -83,6 +135,9 @@ export const isActive = (run: RunSummary | Run | null) =>
   run?.status === 'queued' ||
   run?.status === 'running' ||
   (run?.status === 'waiting_approval' && 'answer' in run && !run.answer && Boolean(run.tool_requests?.length));
+
+/** 5.5: a change waits for someone; check slowly so another person's decision shows up. */
+export const waitsForDecision = (run: Run | null) => Boolean(run?.actions.some((action) => action.status === 'pending'));
 
 /** Also follow a finished answer while an approved change is still running. */
 export const needsPolling = (run: Run | null) =>
@@ -106,6 +161,7 @@ interface Props {
 
 /** Everything the AI did for one question or alert. All text is shown as plain text. */
 export default function RunView({ run, canDecide, onChange, queryId }: Props) {
+  const sourcesId = `sources${useId().replace(/[^\w-]/g, '')}`;
   const asking = (run.tool_requests ?? []).filter((r) => r.status === 'pending');
   if (isActive(run)) {
     return (
@@ -130,6 +186,7 @@ export default function RunView({ run, canDecide, onChange, queryId }: Props) {
             )}
           </ol>
         </div>
+        <Waiting run={run} />
         {asking.map((request) => (
           <ToolAsk key={request.id} request={request} queryId={queryId} onChange={onChange} />
         ))}
@@ -139,28 +196,102 @@ export default function RunView({ run, canDecide, onChange, queryId }: Props) {
 
   return (
     <div className="space-y-4">
-      {run.answer && <div className="leading-relaxed break-words whitespace-pre-wrap">{run.answer}</div>}
-      {run.status === 'failed' && <Notice text={run.error || 'The investigation failed.'} />}
+      {run.answer && <Answer text={run.answer} sourcesId={sourcesId} />}
+      {run.status === 'failed' && (
+        <div className="space-y-1">
+          <Notice text={run.error || 'The investigation failed.'} />
+          <p className="text-sm text-muted-foreground">Next: {nextStep(run.error)}</p>
+        </div>
+      )}
       {run.status === 'cancelled' && <p className="text-sm text-muted-foreground italic">Stopped.</p>}
       {run.answer && !run.grounded && <Notice kind="warning" text="This answer names no source, so check it before you rely on it." />}
       {run.notice && <p className="rounded-md border bg-muted p-3 text-sm whitespace-pre-wrap">{run.notice}</p>}
       {run.actions.map((action) => (
         <Proposal key={action.id} action={action} canDecide={canDecide} onChange={onChange} />
       ))}
-      {run.sources.length > 0 && <Sources sources={run.sources} />}
+      {run.sources.length > 0 && <Sources sources={run.sources} id={sourcesId} />}
     </div>
   );
 }
 
-function Sources({ sources }: { sources: Source[] }) {
+/** 5.4: every failure says what to do next. */
+function nextStep(error: string) {
+  const e = (error || '').toLowerCase();
+  if (e.includes('sign in') || e.includes('sign-in')) return 'sign in again on the Connectors page, then ask again.';
+  if (e.includes('limit')) return 'wait for the limit to reset, or ask an admin to raise it, then ask again.';
+  if (e.includes('worker') || e.includes('no worker')) return 'ask an admin to start the AI worker, then ask again.';
+  if (e.includes('permission')) return 'ask again and allow the tool when RunWISE asks.';
+  return 'ask again. If it fails the same way, send this message to an admin.';
+}
+
+function Parts({ parts, sourcesId }: { parts: Inline[]; sourcesId: string }) {
+  return parts.map((p, i) => {
+    if (p.t === 'bold') return <strong key={i}>{p.v}</strong>;
+    if (p.t === 'code') return <code key={i} className="rounded bg-muted px-1 font-mono text-[0.9em]">{p.v}</code>;
+    if (p.t === 'cite')
+      return (
+        <a
+          key={i}
+          href={`#${sourcesId}-${p.id}`}
+          onClick={() => {
+            const box = document.getElementById(sourcesId);
+            if (box instanceof HTMLDetailsElement) box.open = true;
+          }}
+          className="rounded-sm font-mono text-xs text-primary hover:underline"
+          aria-label={`Source ${p.id}`}
+        >
+          [{p.id}]
+        </a>
+      );
+    return p.v;
+  });
+}
+
+/** 5.3: lists, headings, bold, code and clickable [S1]. Built from React elements, so outside text stays escaped. */
+function Answer({ text, sourcesId }: { text: string; sourcesId: string }) {
+  const items = blocks(text);
+  const out: React.ReactNode[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const b = items[i];
+    if (b.kind === 'li') {
+      const list = [];
+      while (i < items.length && items[i].kind === 'li') list.push(items[i++]);
+      i--;
+      out.push(
+        <ul key={`l${i}`} className="list-disc space-y-1 pl-5">
+          {list.map((li, j) => (
+            <li key={j}>
+              <Parts parts={li.parts} sourcesId={sourcesId} />
+            </li>
+          ))}
+        </ul>,
+      );
+    } else if (b.kind === 'h') {
+      out.push(
+        <p key={i} className="font-display font-bold">
+          <Parts parts={b.parts} sourcesId={sourcesId} />
+        </p>,
+      );
+    } else {
+      out.push(
+        <p key={i} className="whitespace-pre-wrap">
+          <Parts parts={b.parts} sourcesId={sourcesId} />
+        </p>,
+      );
+    }
+  }
+  return <div className="space-y-3 leading-relaxed break-words">{out}</div>;
+}
+
+function Sources({ sources, id }: { sources: Source[]; id: string }) {
   return (
-    <details className="group text-sm">
+    <details id={id} className="group text-sm">
       <summary className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm font-medium text-muted-foreground hover:text-foreground">
         <InfoIcon /> Sources ({sources.length})
       </summary>
       <ul className="mt-2 space-y-2">
         {sources.map((s) => (
-          <li key={s.id} className="rounded-md border bg-card p-3">
+          <li key={s.id} id={`${id}-${s.id}`} className="scroll-mt-20 rounded-md border bg-card p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs text-muted-foreground">[{s.id}]</span>
               <span className="font-medium break-words">{s.label}</span>
@@ -168,8 +299,8 @@ function Sources({ sources }: { sources: Source[] }) {
               {s.failed && <Badge tone="destructive">Did not work</Badge>}
               {!s.cited && !s.failed && <Badge>Not used in the answer</Badge>}
             </div>
-            {s.url && (
-              <a href={s.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">
+            {safeUrl(s.url) && (
+              <a href={safeUrl(s.url)!} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline">
                 Open source <ExternalIcon />
               </a>
             )}
@@ -260,7 +391,7 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(JSON.stringify(action.arguments, null, 2));
-  const [status, setStatus] = useState<ActionStatus>({
+  const fromAction = (): ActionStatus => ({
     status: action.status,
     retry_count: action.retry_count,
     execution_result: action.execution_result,
@@ -268,7 +399,17 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
     undo_status: action.undo_status,
     undo_result: action.undo_result,
     paged_at: action.paged_at,
+    page_result: action.page_result,
+    executed_at: action.executed_at,
   });
+  const [status, setStatus] = useState<ActionStatus>(fromAction);
+  // 5.5: the chat polls the run; a decision made elsewhere (another person, Stop) must show here too.
+  const seenKey = `${action.status}|${action.undo_status}|${action.executed_at}`;
+  const [seen, setSeen] = useState(seenKey);
+  if (seen !== seenKey) {
+    setSeen(seenKey);
+    setStatus(fromAction());
+  }
 
   const working = status.status === 'approved' || status.status === 'executing' || status.undo_status === 'running';
   const onChangeRef = useRef(onChange);
@@ -348,7 +489,11 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
 
   const verification = (status.verification?.status as string) || '';
   const failure = (status.execution_result?.error as string) || '';
-  const paged = Boolean(status.paged_at);
+  // 2.4: say whether someone was really paged, never assume it.
+  const page = status.page_result ?? {};
+  const pageLine = page.sent ? 'The on-call person was paged.' : page.reason || '';
+  // B30: a change that ran but failed its check can still be undone.
+  const ranButCheckFailed = status.status === 'failed' && Boolean(status.executed_at);
 
   const risk = riskOf(action.risk_tier);
 
@@ -378,6 +523,27 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
         </label>
       ) : (
         <JsonBlock value={action.arguments} label="Change inputs" className="max-h-60" />
+      )}
+
+      {(action.warnings ?? []).length > 0 && (
+        <div className="space-y-1 rounded-md border border-warning/40 p-2 text-xs" role="note">
+          <p className="flex items-center gap-2 font-semibold text-warning">
+            <AlertIcon /> Check these inputs before approving. They came from text RunWISE does not trust.
+          </p>
+          <ul className="list-disc space-y-0.5 pl-5">
+            {(action.warnings ?? []).map((w) => (
+              <li key={w.field + w.reason}>
+                <span className="font-mono">{w.field}</span>: {w.reason}
+                {w.source && (
+                  <span className="text-muted-foreground">
+                    {' '}
+                    Source: [{w.source}] {w.source_label}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {status.status === 'pending' && canDecide && (
@@ -434,19 +600,35 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
             </button>
           )}
           {status.undo_status === 'running' && <p className="text-muted-foreground">Undoing…</p>}
-          {status.undo_status === 'failed' && <p className="text-destructive">The undo failed. The on-call person was paged.</p>}
+          {status.undo_status === 'failed' && (
+            <p className="text-destructive">
+              The undo failed. {pageLine}
+            </p>
+          )}
         </div>
       )}
 
       {status.status === 'failed' && (
-        <div className="text-destructive">
-          <p className="flex items-center gap-2">
-            <AlertIcon /> {failure || 'The tool reported a failure.'}
+        <div className="space-y-2">
+          <p className="flex items-center gap-2 text-destructive">
+            <AlertIcon /> {ranButCheckFailed ? 'The change ran, but the check failed.' : failure || 'The tool reported a failure.'}
           </p>
-          {paged && <p className="mt-1 text-xs">The on-call person was paged.</p>}
+          {ranButCheckFailed && failure && <p className="text-xs text-muted-foreground">{failure}</p>}
+          {pageLine && <p className="text-xs">{pageLine}</p>}
+          {ranButCheckFailed && status.undo_status === 'available' && canDecide && (
+            <button type="button" onClick={undo} disabled={busy} className={buttonClass('secondary')}>
+              {busy ? 'Undoing…' : 'Undo this change'}
+            </button>
+          )}
+          {status.undo_status === 'running' && <p className="text-muted-foreground">Undoing…</p>}
         </div>
       )}
-      {status.status === 'undo_failed' && <p className="text-destructive">The undo failed. The on-call person was paged.</p>}
+      {status.status === 'undo_failed' && (
+        <div className="text-destructive">
+          <p>The undo failed.</p>
+          {pageLine && <p className="mt-1 text-xs">{pageLine}</p>}
+        </div>
+      )}
       {status.status === 'rejected' && action.rejection_reason && <p className="text-muted-foreground italic">{action.rejection_reason}</p>}
       {status.retry_count > 0 && <p className="text-xs text-muted-foreground">Tried {status.retry_count + 1} times.</p>}
       <Notice text={error} />

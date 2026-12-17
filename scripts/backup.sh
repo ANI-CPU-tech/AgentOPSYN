@@ -29,7 +29,9 @@ fi
 
 # Keep the newest 14 database backups by default.
 KEEP="${BACKUP_KEEP:-14}"
-ls -1t "$OUT_DIR"/*.dump 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
-ls -1t "$OUT_DIR"/audit-anchors-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
+# Only this script's own dated files rotate; hand-made dumps are kept. A glob
+# with no match makes `ls` fail, which pipefail would turn into an error.
+{ ls -1t "$OUT_DIR"/"${DB_NAME}"-2*.dump 2>/dev/null || true; } | tail -n +$((KEEP + 1)) | xargs -r rm -f
+{ ls -1t "$OUT_DIR"/audit-anchors-*.tar.gz 2>/dev/null || true; } | tail -n +$((KEEP + 1)) | xargs -r rm -f
 
 echo "Wrote $FILE"

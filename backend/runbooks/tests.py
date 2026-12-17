@@ -169,3 +169,93 @@ class LearnTests(RunbookTestCase):
         self.assertEqual(
             RunbookVersion.objects.filter(runbook=self.runbook).count(), 2
         )
+
+
+class DraftTests(RunbookTestCase):
+    def fix(self, verification):
+        from agent.models import AgentRun
+        from approvals.models import AgentAction
+
+        log = QueryLog.objects.create(user=self.admin, org=self.org, query_text="down")
+        run = AgentRun.objects.create(
+            org=self.org, user=self.admin, trigger="question", query_log=log,
+            input_text="down", answer="Restart it.",
+        )
+        return AgentAction.objects.create(
+            org=self.org, run=run, query_log=log, position=0, action_type="mcp_tool",
+            risk_level="high", approved_by=self.admin,
+            payload={"tool": "restart", "arguments": {}}, verification=verification,
+        )
+
+    def test_only_a_passed_check_makes_a_fix_runbook(self):
+        # 2.6: a change with no check, or a skipped one, proves nothing.
+        for verification in ({}, {"status": "unavailable"}, {"status": "skipped"}):
+            action = self.fix(verification)
+            self.assertIsNone(services.link_verified_fix(action, True))
+            self.assertIsNone(action.runbook_id)
+        action = self.fix({"status": "passed"})
+        self.assertEqual(services.link_verified_fix(action, True).status, "draft")
+
+    def test_drafts_are_private_to_their_author_and_admins(self):
+        engineer = User.objects.create_user(
+            email="eng@one.test", password="pw", org=self.org, role="engineer"
+        )
+        draft = Runbook.objects.create(
+            org=self.org, title="Mine", content="x", status="draft", created_by=engineer
+        )
+        others = Runbook.objects.create(
+            org=self.org, title="Not mine", content="y", status="draft", created_by=self.admin
+        )
+        listed = [r["id"] for r in self.api(engineer).get("/api/runbooks/").data]
+        self.assertIn(str(draft.pk), listed)
+        self.assertNotIn(str(others.pk), listed)
+        self.assertIn(str(self.runbook.pk), listed)
+        self.assertEqual(self.api(self.viewer).get(f"/api/runbooks/{draft.pk}/").status_code, 404)
+        self.assertEqual(
+            self.api(self.viewer).get(f"/api/runbooks/{draft.pk}/versions/").status_code, 404
+        )
+        self.assertEqual(self.api(engineer).get(f"/api/runbooks/{others.pk}/").status_code, 404)
+        self.assertEqual(self.api(self.admin).get(f"/api/runbooks/{draft.pk}/").status_code, 200)
+        self.assertEqual(self.api(engineer).get(f"/api/runbooks/{draft.pk}/").status_code, 200)
+
+
+class RegenerateTests(RunbookTestCase):
+    def generate(self, log, duplicate=None):
+        from runbooks import tasks
+
+        with mock.patch.object(tasks, "generate_runbook_content", return_value="New text."), \
+                mock.patch.object(tasks, "find_duplicate", return_value=duplicate), \
+                mock.patch.object(tasks, "build_runbook_prompt_from_query", return_value="p"), \
+                mock.patch("knowledge.tasks.chunk_and_embed.delay"):
+            tasks.generate_runbook(str(log.pk))
+
+    def test_published_runbook_is_never_overwritten(self):
+        # 2.7: before, a near-duplicate rewrote reviewed text with no review.
+        log = QueryLog.objects.create(user=self.admin, org=self.org, query_text="checkout")
+        self.generate(log, duplicate=self.runbook)
+        self.runbook.refresh_from_db()
+        self.assertEqual((self.runbook.content, self.runbook.version), ("Restart checkout.", 1))
+        proposal = Runbook.objects.get(parent=self.runbook)
+        self.assertEqual((proposal.status, proposal.content), ("draft", "New text."))
+        # Running again revises the same proposal, not the published runbook.
+        self.generate(log, duplicate=self.runbook)
+        self.assertEqual(Runbook.objects.filter(parent=self.runbook).count(), 1)
+        self.runbook.refresh_from_db()
+        self.assertEqual(self.runbook.content, "Restart checkout.")
+
+    def test_publishing_a_proposal_makes_the_next_version(self):
+        log = QueryLog.objects.create(user=self.admin, org=self.org, query_text="checkout")
+        self.generate(log, duplicate=self.runbook)
+        proposal = Runbook.objects.get(parent=self.runbook)
+        with mock.patch("runbooks.views._embed"):
+            reply = self.api(self.admin).post(f"/api/runbooks/{proposal.pk}/publish/")
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(reply.data["id"], str(self.runbook.pk))
+        self.runbook.refresh_from_db()
+        proposal.refresh_from_db()
+        self.assertEqual((self.runbook.content, self.runbook.version), ("New text.", 2))
+        self.assertEqual(self.runbook.reviewed_by, self.admin)
+        self.assertTrue(proposal.is_archived)
+        self.assertTrue(
+            RunbookVersion.objects.filter(runbook=self.runbook, content="Restart checkout.").exists()
+        )

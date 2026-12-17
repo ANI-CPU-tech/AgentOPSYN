@@ -155,6 +155,10 @@ class McpTool(models.Model):
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="new")
     allowed = models.BooleanField(default=False)
     risk_tier = models.PositiveSmallIntegerField(default=3)
+    # 3.4: the server described this tool differently for one person. Only that
+    # person's call is refused; an admin reloads the tools to decide.
+    differs_at = models.DateTimeField(null=True, blank=True)
+    differs_for = models.CharField(max_length=254, blank=True, default="")
     reviewed_by = models.ForeignKey(
         User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

@@ -7,6 +7,8 @@ because a web process that cannot reach them should not receive traffic.
 
 import logging
 
+import requests
+from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
 from django.http import JsonResponse
@@ -36,8 +38,21 @@ def ready(request):
         logger.exception("Readiness: the cache is not reachable")
         problems.append("cache")
 
+    # 6.4: every tool call needs the policy service, so web is not ready without it.
+    try:
+        reply = requests.get(f"{settings.OPA_URL}/health", timeout=2)
+        reply.raise_for_status()
+    except Exception:
+        logger.warning("Readiness: the policy service is not reachable")
+        problems.append("policy")
+
+    # Workers are reported, not required: web can still serve pages without them.
+    from agent import heartbeat
+
+    workers = {queue: heartbeat.alive(queue) for queue in ("agent", "celery")}
     if problems:
         return JsonResponse(
-            {"status": "unavailable", "unavailable": problems}, status=503
+            {"status": "unavailable", "unavailable": problems, "workers": workers},
+            status=503,
         )
-    return JsonResponse({"status": "ready"})
+    return JsonResponse({"status": "ready", "workers": workers})

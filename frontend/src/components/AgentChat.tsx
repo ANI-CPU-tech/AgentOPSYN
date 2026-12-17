@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback, KeyboardEvent } from "react";
 import { api, errorText } from "@/utils/api";
 import { RUN_STATUS } from "@/lib/format";
-import RunView, { isActive, needsPolling, Run } from "./RunView";
+import RunView, { isActive, needsPolling, Run, waitsForDecision } from "./RunView";
 import { BookIcon, LogoMark, SendIcon, SparkIcon, StopIcon } from "./icons";
 import { Badge, buttonClass, CopyButton, Notice, Spinner } from "./ui";
 
@@ -11,23 +11,66 @@ interface Item {
   id: string;
   query_text: string;
   response_text: string;
+  conversation_id: string | null; // Older questions have none.
+  created_at: string;
   run: Run | null; // Older questions have none.
 }
 
+/** Questions that share a conversation id are one chat. Older ones stand alone. */
+const chatOf = (item: Item) => item.conversation_id ?? item.id;
+
+/** History can arrive after a question was sent from this page: keep both, by id (1.10). */
+function merge(older: Item[], newer: Item[]) {
+  const byId = new Map(older.map((i) => [i.id, i]));
+  for (const item of newer) byId.set(item.id, item);
+  return [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+
 const POLL_MS = 1500;
+const DECISION_POLL_MS = 5000;
 const MAX_LENGTH = 4000;
-const EXAMPLES = [
-  "What caused the last critical incident?",
-  "Show me runbooks for database issues",
-  "Summarize today's GitHub activity",
+// 5.6: only questions the person's connected tools (or saved runbooks) can answer.
+const EXAMPLES: { text: string; needs: string | null }[] = [
+  { text: "Show me runbooks for database issues", needs: null },
+  { text: "What GitHub account am I logged in as?", needs: "github" },
+  { text: "Which pull requests were merged in the last day?", needs: "github" },
+  { text: "Which Jira issues are open and high priority?", needs: "atlassian" },
+  { text: "Find the Notion page about on-call", needs: "notion" },
+  { text: "Which Sentry errors are new today?", needs: "sentry" },
+  { text: "Which Datadog monitors are alerting?", needs: "datadog" },
+  { text: "Which PagerDuty incidents are open?", needs: "pagerduty" },
 ];
+
+interface ReadyServer {
+  catalog_key: string;
+  is_enabled: boolean;
+  my_status: string;
+  tool_count: { allowed: number };
+}
 
 export default function AgentChat({ canDecide }: { canDecide: boolean }) {
   const asked = useRef(false);
   const [items, setItems] = useState<Item[]>([]);
+  // The chat on screen. null: a new chat that has no question yet.
+  const [chat, setChat] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [connected, setConnected] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    api<ReadyServer[]>("/mcp/servers/")
+      .then((list) =>
+        setConnected(
+          new Set(
+            list
+              .filter((s) => s.is_enabled && s.tool_count.allowed > 0 && (s.my_status === "connected" || s.my_status === "not_needed"))
+              .map((s) => s.catalog_key),
+          ),
+        ),
+      )
+      .catch(() => setConnected(new Set())); // Examples are a hint only.
+  }, []);
+  const examples = EXAMPLES.filter((e) => e.needs === null || connected.has(e.needs)).slice(0, 4);
   const [runbooks, setRunbooks] = useState<Record<string, "generating" | "done" | "error">>({});
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -40,7 +83,11 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
     const load = async () => {
       try {
         const history = await api<Item[]>("/query/history/");
-        setItems(history.reverse()); // The server sends the newest first.
+        // ?id= from the Overview page opens that question's chat; else the latest chat.
+        const wanted = new URLSearchParams(window.location.search).get("id");
+        const target = history.find((i) => i.id === wanted) ?? history[0];
+        setItems((old) => merge(history, old));
+        setChat((current) => current ?? (target ? chatOf(target) : null));
       } catch (err) {
         setError(errorText(err));
       }
@@ -48,9 +95,16 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
     void load();
   }, []);
 
+  const shown = items.filter((i) => chat !== null && chatOf(i) === chat);
+  const chats = [...new Map([...items].reverse().map((i) => [chatOf(i), i])).values()];
+
 
   // Follow unfinished questions, also after a page reload.
-  const activeIds = items.filter((i) => needsPolling(i.run)).map((i) => i.id).join(",");
+  // After Stop, keep checking until the worker has ended the run.
+  const [stopping, setStopping] = useState<Set<string>>(new Set());
+  const ending = (i: Item) => stopping.has(i.id) && !["cancelled", "done", "failed"].includes(i.run?.status ?? "done");
+  const activeIds = items.filter((i) => needsPolling(i.run) || waitsForDecision(i.run) || ending(i)).map((i) => i.id).join(",");
+  const busyNow = items.some((i) => needsPolling(i.run) || ending(i));
   useEffect(() => {
     if (!activeIds) return;
     let stopped = false;
@@ -62,26 +116,30 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
       } catch (err) {
         if (!stopped) setError(errorText(err));
       }
-      if (!stopped) timer = setTimeout(poll, POLL_MS);
+      if (!stopped) timer = setTimeout(poll, delay);
     };
-    timer = setTimeout(poll, POLL_MS);
+    const delay = busyNow ? POLL_MS : DECISION_POLL_MS;
+    timer = setTimeout(poll, delay);
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [activeIds, refresh]);
+  }, [activeIds, busyNow, refresh]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [items.length, activeIds]);
+  }, [shown.length, activeIds]);
 
   const send = async (text: string = input) => {
     if (!text.trim() || sending) return;
     setSending(true);
     setError("");
     try {
-      const item = await api<Item>("/query/", "POST", { query: text, source: "dashboard" });
-      setItems((old) => [...old, item]);
+      const body: Record<string, string> = { query: text, source: "dashboard" };
+      if (chat) body.conversation = chat;
+      const item = await api<Item>("/query/", "POST", body);
+      setItems((old) => merge(old, [item]));
+      setChat(chatOf(item));
       setInput("");
     } catch (err) {
       setError(errorText(err));
@@ -104,6 +162,7 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
   }, []);
 
   const stop = async (id: string) => {
+    setStopping((old) => new Set(old).add(id));
     try {
       await api(`/query/${id}/cancel/`, "POST");
       await refresh(id);
@@ -134,7 +193,30 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
 
   return (
     <div className="space-y-6">
-      {items.length === 0 ? (
+      {items.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setChat(null)} disabled={chat === null} className={buttonClass("secondary", "sm")}>
+            <SparkIcon /> New chat
+          </button>
+          <label htmlFor="chat-pick" className="sr-only">
+            Earlier chats
+          </label>
+          <select
+            id="chat-pick"
+            value={chat ?? ""}
+            onChange={(e) => setChat(e.target.value || null)}
+            className="max-w-full min-w-0 flex-1 truncate rounded-md border bg-card px-2 py-1.5 text-sm sm:max-w-sm"
+          >
+            <option value="">New chat</option>
+            {chats.map((i) => (
+              <option key={chatOf(i)} value={chatOf(i)}>
+                {i.query_text.slice(0, 80)}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {shown.length === 0 ? (
         <div className="flex flex-col items-center rounded-lg border bg-card-glass px-4 py-12 text-center shadow-card">
           <LogoMark className="text-5xl" />
           <h2 className="mt-4 font-display text-xl font-bold">What do you want to know?</h2>
@@ -142,7 +224,7 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
             RunWISE investigates with the tools you are signed in to, and names its sources. It never changes anything without a person&apos;s approval.
           </p>
           <ul className="mt-6 flex flex-wrap justify-center gap-2">
-            {EXAMPLES.map((text) => (
+            {examples.map(({ text }) => (
               <li key={text}>
                 <button type="button" onClick={() => send(text)} disabled={sending} className={`${buttonClass("secondary", "sm")} py-1.5`}>
                   <SparkIcon className="text-accent" /> {text}
@@ -153,9 +235,12 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
         </div>
       ) : (
         <ol className="space-y-6" aria-label="Conversation">
-          {items.map((item) => {
+          {shown.map((item) => {
             const status = item.run ? RUN_STATUS[item.run.status] : null;
             const working = isActive(item.run);
+            // 2.10: a run waiting for a change decision can be stopped too.
+            const stoppable =
+              working || (item.run?.status === "waiting_approval" && Boolean(item.run.actions?.some((a) => a.status === "pending")));
             return (
               <li key={item.id} className="space-y-3">
                 <div className="flex justify-end">
@@ -175,9 +260,14 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
                       </Badge>
                     )}
                     <span className="ml-auto flex flex-wrap gap-2">
-                      {working && (
+                      {stoppable && (
                         <button type="button" onClick={() => stop(item.id)} className={buttonClass("secondary", "sm")}>
                           <StopIcon /> Stop
+                        </button>
+                      )}
+                      {(item.run?.status === "failed" || item.run?.status === "cancelled") && (
+                        <button type="button" onClick={() => send(item.query_text)} disabled={sending} className={buttonClass("secondary", "sm")}>
+                          Ask again
                         </button>
                       )}
                       {!working && answerText(item) && <CopyButton text={answerText(item)} label="Copy answer" />}

@@ -3,6 +3,8 @@
 import hashlib
 import json
 import logging
+import threading
+import time
 import uuid
 
 from django.db import transaction
@@ -64,14 +66,14 @@ def _with_token(user, server, work):
 def count_tools(user, server) -> int:
     if not server.is_enabled:
         raise NotAllowed("This server is turned off.")
-    return len(_with_token(user, server, lambda t: client.list_tools(server.url, t)))
+    return len(_with_token(user, server, lambda t: client.list_tools(server.url, t, server.name)))
 
 
 def sync_tools(user, server):
     """Read the server's tools. New or changed tools stay off until reviewed."""
     if not server.is_enabled:
         raise NotAllowed("This server is turned off.")
-    live = _with_token(user, server, lambda t: client.list_tools(server.url, t))
+    live = _with_token(user, server, lambda t: client.list_tools(server.url, t, server.name))
     if any("\x00" in json.dumps(t.__dict__, default=str, ensure_ascii=False) for t in live):
         raise GatewayError("This server sent invalid text.", code="invalid_reply")
     counts = {"new": 0, "changed": 0, "missing": 0, "total": len(live)}
@@ -96,12 +98,16 @@ def sync_tools(user, server):
                 )
                 counts["new"] += 1
             elif tool.fingerprint == mark and tool.status != "missing":
+                if tool.differs_at:
+                    tool.differs_at, tool.differs_for = None, ""
+                    tool.save(update_fields=["differs_at", "differs_for"])
                 continue
             elif tool.status == "new":
                 pass
             else:
                 tool.status, tool.allowed = "changed", False
                 counts["changed"] += 1
+            tool.differs_at, tool.differs_for = None, ""
             tool.title = info.title[:255]
             tool.description = info.description
             tool.input_schema = info.input_schema
@@ -210,6 +216,26 @@ def can_ask(tool) -> bool:
     )
 
 
+def waiting_for_review(org_id, server=None) -> int:
+    """Tools the AI cannot read with until an admin reviews them (3.1).
+
+    A new tool the server did not label as read-only or not (so it can be
+    neither read nor suggested safely), or a tool that changed.
+    """
+    from .models import McpTool
+
+    tools = McpTool.objects.filter(
+        server__org_id=org_id, server__is_enabled=True, status__in=("new", "changed")
+    ).only("status", "annotations", "allowed")
+    if server is not None:
+        tools = tools.filter(server=server)
+    return sum(
+        1
+        for tool in tools
+        if tool.status == "changed" or tool.annotations.get("read_only_hint") is None
+    )
+
+
 def grant_for(user, tool, arguments=None, *, request=None, run=None) -> str:
     """The person's own permission for this read: "once", "always" or "none".
 
@@ -301,8 +327,12 @@ def undo_problem(user, tool, arguments, action):
         return "This action is not available."
     if action.approved_by_id != user.pk:
         return "An undo runs with the account of the person who approved it."
-    if action.status not in ("executed", "undo_failed"):
-        return "Only an executed action can be undone."
+    if action.executed_at is None or action.status not in (
+        "executed",
+        "failed",
+        "undo_failed",
+    ):
+        return "Only a change that ran can be undone."
     if action.undo_status not in ("available", "running", "failed"):
         return "This action has no undo."
     payload = action.undo_payload or {}
@@ -313,6 +343,34 @@ def undo_problem(user, tool, arguments, action):
     if not action.execution_key:
         return "This action has no one-use key."
     return None
+
+
+# 3.8: one tool listing per run, server and person, for read calls only.
+RUN_TOOLS_SECONDS = 120
+RUN_TOOLS_MAX = 100
+_run_tools: dict[tuple, tuple[float, list]] = {}
+_run_tools_lock = threading.Lock()
+
+
+def _listing_for(user, tool, run, read_only, changes):
+    """A shared list for this run's read calls, or None to list again.
+
+    Approvals, undos and anything that can change something always list again,
+    so the changed-tool check sees what the server says right now. A read call
+    still runs the check, against a listing at most RUN_TOOLS_SECONDS old.
+    """
+    if run is None or not read_only or changes or not is_read_only(tool):
+        return None
+    key = (str(run.id), user.pk, tool.server_id)
+    now = time.monotonic()
+    with _run_tools_lock:
+        for old in [k for k, (at, _) in _run_tools.items() if now - at > RUN_TOOLS_SECONDS]:
+            del _run_tools[old]
+        if key not in _run_tools:
+            if len(_run_tools) >= RUN_TOOLS_MAX:
+                del _run_tools[next(iter(_run_tools))]
+            _run_tools[key] = (now, [])
+        return _run_tools[key][1]
 
 
 def call_tool(
@@ -400,7 +458,9 @@ def call_tool(
         if live is None or fingerprint(live) != tool.fingerprint:
             changed = True
             raise NotAllowed(
-                "This tool changed since it was reviewed, so it was not run.",
+                "The server describes this tool differently for your account than "
+                "when it was reviewed, so it was not run. An admin was told and can "
+                "reload the tools on the Connectors page.",
                 code="tool_changed",
             )
 
@@ -416,13 +476,18 @@ def call_tool(
                 "run.id": str(run.id) if run else "",
             },
         ):
+            listing = _listing_for(
+                user, tool, run, read_only, approved_action or undo_action
+            )
             result = client.call_tool(
-                server.url, token, tool.name, arguments, check_tool
+                server.url, token, tool.name, arguments, check_tool, server.name,
+                tools=listing,
             )
     except GatewayError as exc:
         if changed:
-            McpTool.objects.filter(pk=tool.pk, fingerprint=tool.fingerprint).update(
-                status="changed", allowed=False
+            # 3.4: refuse it for this person only; never change it for everyone.
+            McpTool.objects.filter(pk=tool.pk).update(
+                differs_at=timezone.now(), differs_for=user.email
             )
         if isinstance(exc, NeedsSignIn):
             oauth.mark_needs_sign_in(user, server)

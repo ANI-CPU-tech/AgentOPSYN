@@ -21,7 +21,7 @@ Checked on 2026-12-08. Line numbers may move.
 | B30 | After a failed check the action is `failed`, so the website offers no undo even though the tool ran | `approvals/executor.py`, `gateway/service.py` `undo_problem` | Code | Ask owner: allow undo of a failed action whose tool ran |
 | B31 | With `groq/openai/gpt-oss-20b`, the Plan step often gets "Parsing failed" from Groq (0 of 6 tries worked; `gpt-oss-120b` had 0 parse failures in 6) | `agent/llm.py`, setting `AI_MODEL` | Tested | Retries added (B26). Owner: choose the model |
 | P15 | Production web runs 4 gunicorn processes; each loads its own bge-m3 (about 2.3 GB), plus 1 in `worker` and 1 in `agent`: about 14 GB RAM | `docker-compose.prod.yml` | Code | Owner: server size, or fewer web processes |
-| S20 | Old API-key code still exists but nothing calls it: `integrations/handshakes.py`, `scrape_github_history`, `sync_all_github_repos`, `sync_notion_pages` | `integrations/` | Code | Delete with S19 when the owner agrees |
+| S20 | Fixed 2026-12-17 (D35, 6.6): `integrations/handshakes.py`, `scrape_github_history`, `sync_all_github_repos`, `sync_notion_pages`, `get_notion_page_text` and `approvals/safety.py` (`classify_risk`) removed; nothing called them. Stored `Integration` rows and tokens are untouched and wait for the owner (S19) | `integrations/`, `approvals/` | Fixed | — |
 
 ## Accepted limits
 
@@ -59,6 +59,12 @@ Checked on 2026-12-08. Line numbers may move.
 | B35 | Groq's model filled optional tool inputs with `null` (e.g. `get_teams` `{"user": null}`); Groq refused the reply against the schema, all 3 retries failed, and the run skipped investigation ("The AI model could not process this request.") | `agent/tools.py` `compact_schema` lets optional inputs be null in the prompt; `agent/graph.py` `_arguments` drops null inputs before the call. The word fallback in `choose` also weights rare words higher |
 | B34 | On networks with DNS64 (some hotspots), hosts such as `github.com` also resolve to NAT64 addresses (`64:ff9b::/96`). The address check refused all NAT64 addresses, so every GitHub sign-in refresh failed with "The sign-in service did not answer." | `gateway/net.py` `is_public_ip` checks the IPv4 address inside a NAT64 address; private ones are still refused |
 | B32 | Every tool had to be allowed on the Connectors page before the AI could read with it | D19: the chat asks the person (`agent/graph.py` `ask_tools`, `agent/views.py` `ToolRequestView`, `gateway/service.py` `grant_for`, `policy/gateway.rego` `read_ok`) |
+| B45 | Fixed 2026-12-17 (found by the Phase 7 run): a suggested change kept the status it first showed, so a decision by another person or by Stop never appeared in the chat | `frontend/src/components/RunView.tsx` | Fixed | — |
+| B46 | Fixed 2026-12-17 (Phase 7): after Stop on a run waiting for a change, the chat stopped checking before the worker ended the run and kept saying "Needs a decision" | `frontend/src/components/AgentChat.tsx` | Fixed | — |
+| S21 | Fixed 2026-12-17 (5.3): a source link from a tool result was used as `href` without a check, so a `javascript:` link could run in the page; now only http(s) links open | `frontend/src/components/RunView.tsx` | Fixed | — |
+| B47 | Web, worker and agent still import PyTorch through `sentence_transformers` at start (about 400 MB each) although the embedder now holds the model; a lazy import would save it but tests patch that name | `backend/knowledge/tasks.py` | Open | Low |
+| B48 | Fixed 2026-12-17 (3.8): each tool call listed every tool again. A run's read calls now share one listing per server and person (at most 120 s old); the changed-tool check still runs on each call. Still open, low: each call opens its own connection (one `server/discover` round trip) | `backend/gateway/service.py` `_listing_for`, `backend/gateway/client.py` `call_tool` | Fixed (listing) | Low |
+| B49 | Fixed 2026-12-17 (6.5, found by running the CI job from a clean clone): `scripts/e2e.sh` relied on a root `.env` link that only exists on a set-up machine, so the CI `e2e` job would fail at once with `required variable DB_PASSWORD is missing a value`. It now passes `--env-file backend/.env` | `scripts/e2e.sh` | Fixed | — |
 
 ## Fixed on 2026-12-08
 

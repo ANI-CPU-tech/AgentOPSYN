@@ -3,7 +3,9 @@ from . import views
 
 urlpatterns = [
     path("query/", views.QueryView.as_view(), name="query"),
+    path("usage/", views.UsageView.as_view(), name="usage"),
     path("query/history/", views.QueryHistoryView.as_view(), name="query-history"),
+    path("query/waiting/", views.WaitingQuestionsView.as_view(), name="query-waiting"),
     path("query/<uuid:pk>/", views.QueryDetailView.as_view(), name="query-detail"),
     path("query/<uuid:pk>/cancel/", views.CancelQueryView.as_view()),
     path(

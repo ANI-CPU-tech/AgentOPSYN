@@ -20,7 +20,17 @@ interface Session {
   reloadUser: () => Promise<void>;
   /** Changes waiting for approval; null for viewers, who cannot read them. */
   pending: number | null;
+  /** The person's own questions waiting for them to allow a tool (3.6). */
+  waiting: WaitingQuestion[];
   refreshPending: () => void;
+}
+
+export interface WaitingQuestion {
+  query_id: string;
+  question: string;
+  tool: string;
+  asked_at: string;
+  ends_at: string;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -36,6 +46,7 @@ export function SessionProvider({ children, loading, failed }: { children: React
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState<number | null>(null);
+  const [waiting, setWaiting] = useState<WaitingQuestion[]>([]);
 
   const reloadUser = useCallback(async () => {
     try {
@@ -52,24 +63,29 @@ export function SessionProvider({ children, loading, failed }: { children: React
   }, [reloadUser]);
 
   const decides = user ? canDecide(user) : false;
+  const signedIn = Boolean(user);
   const refreshPending = useCallback(() => {
+    if (!signedIn) return;
+    api<WaitingQuestion[]>('/query/waiting/')
+      .then(setWaiting)
+      .catch(() => setWaiting([])); // A hint only; the chat shows each request.
     if (!decides) return;
     api<unknown[]>('/actions/pending/')
       .then((list) => setPending(list.length))
       .catch(() => setPending(null)); // The badge is a hint; the Approvals page shows the error.
-  }, [decides]);
+  }, [decides, signedIn]);
 
   useEffect(() => {
-    if (!decides) return;
+    if (!signedIn) return;
     refreshPending();
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') refreshPending();
     }, PENDING_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [decides, refreshPending]);
+  }, [signedIn, refreshPending]);
 
   if (!user) return error ? failed(error, () => void reloadUser()) : loading;
-  return <SessionContext.Provider value={{ user, reloadUser, pending: decides ? pending : null, refreshPending }}>{children}</SessionContext.Provider>;
+  return <SessionContext.Provider value={{ user, reloadUser, pending: decides ? pending : null, waiting, refreshPending }}>{children}</SessionContext.Provider>;
 }
 
 export function useSession(): Session {

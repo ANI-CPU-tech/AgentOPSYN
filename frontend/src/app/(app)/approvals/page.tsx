@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Proposal, type RunAction } from '@/components/RunView';
+import { Proposal, type ArgumentWarning, type RunAction } from '@/components/RunView';
 import { ApprovalIcon, RefreshIcon } from '@/components/icons';
 import { buttonClass, EmptyState, Notice, PageHeader, Panel, Skeleton } from '@/components/ui';
 import { dateTime, relativeTime } from '@/lib/format';
@@ -12,7 +12,7 @@ import { api, errorText } from '@/utils/api';
 interface QueuedAction {
   id: string;
   action_type: string;
-  payload: { server?: string; tool?: string; risk_tier?: number; arguments?: Record<string, unknown> };
+  payload: { server?: string; tool?: string; risk_tier?: number; arguments?: Record<string, unknown>; warnings?: ArgumentWarning[] };
   impact_summary: string;
   status: RunAction['status'];
   approved_at: string | null;
@@ -24,6 +24,7 @@ interface QueuedAction {
   undo_status: RunAction['undo_status'];
   undo_result: Record<string, unknown>;
   paged_at: string | null;
+  page_result: RunAction['page_result'];
   runbook_id: string | null;
   created_at: string;
   updated_at: string;
@@ -35,7 +36,10 @@ const asRunAction = (a: QueuedAction): RunAction => ({
   tool: a.payload.tool ?? a.action_type,
   risk_tier: a.payload.risk_tier ?? 1,
   arguments: a.payload.arguments ?? {},
+  warnings: a.payload.warnings ?? [],
 });
+
+const REFRESH_MS = 10000;
 
 export default function ApprovalsPage() {
   const { user, refreshPending } = useSession();
@@ -43,10 +47,18 @@ export default function ApprovalsPage() {
   // Changes decided on this page stay visible, so people see the run, the check and undo.
   const [decided, setDecided] = useState<Record<string, QueuedAction>>({});
   const [error, setError] = useState('');
+  const [elsewhere, setElsewhere] = useState(0);
 
   const load = useCallback(async () => {
     try {
-      setPending(await api<QueuedAction[]>('/actions/pending/'));
+      const fresh = await api<QueuedAction[]>('/actions/pending/');
+      setPending((old) => {
+        // 5.5: a change that left the list without a decision here was decided by someone else (or stopped).
+        const ids = new Set(fresh.map((a) => a.id));
+        const gone = (old ?? []).filter((a) => !ids.has(a.id)).length;
+        if (gone) setElsewhere((n) => n + gone);
+        return fresh;
+      });
       setError('');
     } catch (err) {
       setError(errorText(err));
@@ -59,10 +71,19 @@ export default function ApprovalsPage() {
     if (canDecide(user)) void load();
   }, [load, user]);
 
+  useEffect(() => {
+    if (!canDecide(user)) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [load, user]);
+
   const changed = async (id: string) => {
     try {
       const fresh = await api<QueuedAction>(`/actions/${id}/`);
       setDecided((old) => ({ ...old, [id]: fresh }));
+      setPending((old) => old && old.filter((a) => a.id !== id));
     } catch (err) {
       setError(errorText(err));
     }
@@ -92,6 +113,12 @@ export default function ApprovalsPage() {
         }
       />
       <Notice text={error} />
+      {elsewhere > 0 && (
+        <Notice
+          kind="info"
+          text={`${elsewhere === 1 ? '1 change was' : `${elsewhere} changes were`} decided or stopped by someone else, so ${elsewhere === 1 ? 'it left' : 'they left'} this list. The chat shows the result.`}
+        />
+      )}
       {!pending && !error && (
         <div className="space-y-4">
           <Skeleton className="h-40" />

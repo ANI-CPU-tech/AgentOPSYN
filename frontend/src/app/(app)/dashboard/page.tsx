@@ -63,13 +63,14 @@ function Step({ done, href, children }: { done: boolean; href: string; children:
 }
 
 export default function OverviewPage() {
-  const { user, pending } = useSession();
+  const { user, pending, waiting } = useSession();
   const router = useRouter();
   const decides = canDecide(user);
   const [questions, setQuestions] = useState<Loaded<Question[]>>(null);
   const [servers, setServers] = useState<Loaded<Server[]>>(null);
   const [runbooks, setRunbooks] = useState<Loaded<Runbook[]>>(null);
   const [alerts, setAlerts] = useState<Loaded<RunSummary[]>>(null);
+  const [usage, setUsage] = useState<Loaded<{ tokens: number; limit_tokens: number; my_tokens: number }>>(null);
   const [draft, setDraft] = useState('');
 
   useEffect(() => {
@@ -82,6 +83,7 @@ export default function OverviewPage() {
     void load('/query/history/', setQuestions);
     void load('/mcp/servers/', setServers);
     void load('/runbooks/', setRunbooks);
+    void load('/usage/', setUsage);
     if (decides) void load('/alerts/', setAlerts);
   }, [decides]);
 
@@ -100,7 +102,9 @@ export default function OverviewPage() {
     if (draft.trim()) router.push(`/ask?q=${encodeURIComponent(draft.trim())}`);
   };
 
-  const setup = serverList && history ? [ready.length > 0, history.length > 0] : null;
+  // 5.1: each step is ticked from real data, not from a saved checklist.
+  const toolsReady = serverList?.some((s) => s.is_enabled && s.tool_count.allowed > 0) ?? false;
+  const setup = serverList && history ? [ready.length > 0, toolsReady, history.length > 0] : null;
 
   return (
     <>
@@ -123,6 +127,24 @@ export default function OverviewPage() {
           Nothing runs until a person approves the exact inputs.
         </Callout>
       ) : null}
+      {waiting.length > 0 && (
+        <Callout
+          tone="warning"
+          icon={<ChatIcon />}
+          title={waiting.length === 1 ? '1 question is waiting for your answer' : `${waiting.length} questions are waiting for your answer`}
+        >
+          <ul className="mt-1 space-y-1">
+            {waiting.map((w) => (
+              <li key={w.query_id}>
+                <Link href={`/ask?id=${w.query_id}`} className="font-medium text-primary hover:underline">
+                  {w.question || 'Your question'}
+                </Link>{' '}
+                wants to use {w.tool}. It ends {dateTime(w.ends_at)} if nobody answers.
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      )}
       {resign.length > 0 && (
         <Callout
           tone="info"
@@ -160,6 +182,13 @@ export default function OverviewPage() {
         {decides && <Metric label="Alerts being investigated" value={alertList ? activeAlerts.length : null} href="/alerts" icon={<BellIcon />} tone={activeAlerts.length ? 'info' : 'neutral'} />}
         <Metric label="Connectors ready for you" value={serverList ? ready.length : null} detail={serverList ? `of ${serverList.length} added` : undefined} href="/connectors" icon={<PlugIcon />} />
         <Metric label="Published runbooks" value={books ? books.length - drafts : null} detail={books && drafts ? `${drafts} draft${drafts === 1 ? '' : 's'} to review` : undefined} href="/runbooks" icon={<BookIcon />} />
+        <Metric
+          label="AI use, last 24 hours"
+          value={data(usage) ? data(usage)!.tokens : null}
+          detail={data(usage) ? `of ${data(usage)!.limit_tokens.toLocaleString()} tokens for the company; ${data(usage)!.my_tokens.toLocaleString()} yours` : undefined}
+          href="/ask"
+          icon={<ChatIcon />}
+        />
         {!decides && <Metric label="Questions asked" value={history ? history.length : null} href="/ask" icon={<ChatIcon />} />}
       </div>
 
@@ -169,7 +198,10 @@ export default function OverviewPage() {
             <Step done={setup[0]} href="/connectors">
               Connect a tool and sign in with your own account
             </Step>
-            <Step done={setup[1]} href="/ask">
+            <Step done={setup[1]} href="/connectors">
+              {user.role === 'admin' ? 'Load its tools and allow the ones the AI may use' : 'An admin loads its tools and allows the ones the AI may use'}
+            </Step>
+            <Step done={setup[2]} href="/ask">
               Ask your first question
             </Step>
           </ol>
@@ -191,7 +223,7 @@ export default function OverviewPage() {
                 const status = q.run ? RUN_STATUS[q.run.status] : RUN_STATUS.done;
                 return (
                   <li key={q.id}>
-                    <Link href="/ask" className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/50">
+                    <Link href={`/ask?id=${q.id}`} className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/50">
                       <span className="mt-1.5">
                         <StatusDot tone={status.tone} live={q.run?.status === 'running'} />
                       </span>

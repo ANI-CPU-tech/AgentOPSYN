@@ -36,8 +36,78 @@ function inviteState(invite: Invite, now: number): { label: string; tone: Tone; 
 
 export default function TeamSettingsPage() {
   const { user } = useSession();
-  if (user.role !== 'admin') return <Notice kind="info" text="Only an admin can manage invites and teams." />;
+  if (user.role !== 'admin') return <MyTeam />;
   return <TeamSettings />;
+}
+
+/** B18: any member picks their own team; only admins create teams. */
+function MyTeam() {
+  const { user, reloadUser } = useSession();
+  const [teams, setTeams] = useState<Team[] | null>(null);
+  const [joinId, setJoinId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    api<Team[]>('/auth/teams/')
+      .then(setTeams)
+      .catch((err) => setMessage(errorText(err)));
+  }, []);
+
+  const pick = async (teamId: string | null) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      await api(`/auth/users/${user.id}/team/`, 'POST', { team_id: teamId });
+      await reloadUser();
+      setJoinId('');
+      setMessage(teamId ? 'You moved to the new team.' : 'You left your team.');
+    } catch (err) {
+      setMessage(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title="Your team" icon={<UsersIcon />}>
+      <div className="space-y-3">
+        <p className="text-sm">
+          Your team: <span className="font-medium">{user.team_name ?? 'none'}</span>. Only an admin can create teams or invite people.
+        </p>
+        {!teams ? (
+          !message && <LoadingState label="Loading teams…" />
+        ) : teams.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No teams yet. Ask an admin to create one.</p>
+        ) : (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <Field label="Move me to" className="flex-1">
+              <select className={inputClass} value={joinId} onChange={(e) => setJoinId(e.target.value)}>
+                <option value="">Choose a team</option>
+                {teams
+                  .filter((team) => team.id !== user.team_id)
+                  .map((team) => (
+                    <option key={team.id} value={team.id}>
+                      {team.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <button type="button" disabled={busy || !joinId} className={buttonClass()} onClick={() => pick(joinId)}>
+              {busy && <Spinner />}
+              Move
+            </button>
+            {user.team_id && (
+              <button type="button" disabled={busy} className={buttonClass('ghost')} onClick={() => pick(null)}>
+                Leave team
+              </button>
+            )}
+          </div>
+        )}
+        {message && <p role="status" className="text-sm">{message}</p>}
+      </div>
+    </Panel>
+  );
 }
 
 function TeamSettings() {

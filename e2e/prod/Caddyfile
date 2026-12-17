@@ -1,0 +1,16 @@
+# 6.5: local HTTPS in front of the production Compose file. Caddy makes its
+# own certificate for localhost; browsers do not trust it, so the check
+# ignores certificate errors. In real use, put your own domain here.
+{
+	local_certs
+	skip_install_trust
+}
+
+localhost {
+	handle /api/* {
+		reverse_proxy web:8000
+	}
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

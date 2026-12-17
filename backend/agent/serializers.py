@@ -1,6 +1,48 @@
+from django.utils import timezone
 from rest_framework import serializers
 
+from . import heartbeat
 from .models import AgentRun, QueryLog
+
+WORKER_DOWN = (
+    "The AI worker is not running, so nothing can work on this question. It "
+    "starts by itself when the worker is back. An admin can start it with "
+    "`docker compose up -d agent`."
+)
+
+
+def waiting_for(run):
+    """What an unfinished run is waiting for, so the screen can say it (1.8, 5.2).
+
+    None, or {"for": worker | ai_limit | permission | approval, "until", "detail"}.
+    """
+    if run.status in AgentRun.FINAL:
+        return None
+    now = timezone.now()
+    if run.status in AgentRun.ACTIVE:
+        quiet = (now - run.updated_at).total_seconds() > heartbeat.TELL_AFTER_SECONDS
+        if quiet and not heartbeat.alive("agent"):
+            return {"for": "worker", "until": None, "detail": WORKER_DOWN}
+        if run.waiting_until and run.waiting_until > now:
+            return {
+                "for": "ai_limit",
+                "until": run.waiting_until.isoformat(),
+                "detail": "Waiting for the AI service's rate limit.",
+            }
+        return None
+    if run.tool_requests.filter(status="pending").exists():
+        return {
+            "for": "permission",
+            "until": None,
+            "detail": "Waiting for you to allow a tool.",
+        }
+    if run.actions.filter(status="pending").exists():
+        return {
+            "for": "approval",
+            "until": None,
+            "detail": "Waiting for an admin or engineer to approve a change.",
+        }
+    return None
 
 
 class RunActionSerializer(serializers.Serializer):
@@ -19,6 +61,8 @@ class RunActionSerializer(serializers.Serializer):
     undo_result = serializers.JSONField()
     retry_count = serializers.IntegerField()
     paged_at = serializers.DateTimeField()
+    page_result = serializers.JSONField()
+    warnings = serializers.JSONField(source="payload.warnings", default=list)
     rejection_reason = serializers.CharField()
     runbook_id = serializers.UUIDField()
 
@@ -53,6 +97,8 @@ class AgentRunSerializer(serializers.ModelSerializer):
     steps = serializers.SerializerMethodField()
     actions = serializers.SerializerMethodField()
     tool_requests = serializers.SerializerMethodField()
+    waiting = serializers.SerializerMethodField()
+    elapsed_seconds = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentRun
@@ -65,8 +111,17 @@ class AgentRunSerializer(serializers.ModelSerializer):
             "steps",
             "actions",
             "tool_requests",
+            "waiting",
+            "elapsed_seconds",
         ]
         read_only_fields = fields
+
+    def get_waiting(self, run):
+        return waiting_for(run)
+
+    def get_elapsed_seconds(self, run):
+        end = run.finished_at or timezone.now()
+        return max(0, int((end - run.created_at).total_seconds()))
 
     def get_steps(self, run):
         return [{"stage": s.stage, "text": s.text} for s in run.steps.all()]
@@ -95,6 +150,7 @@ class QueryLogSerializer(serializers.ModelSerializer):
             "query_text",
             "response_text",
             "source",
+            "conversation_id",
             "created_at",
             "run",
         ]

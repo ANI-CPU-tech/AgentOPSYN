@@ -203,15 +203,45 @@ def _allow_null(small):
     small.setdefault("type", "object")
     small.setdefault("properties", {})
     required = set(small.get("required") or [])
-    for name, prop in small["properties"].items():
+    for name, prop in list(small["properties"].items()):
         if name in required or not isinstance(prop, dict):
             continue
-        kind = prop.get("type")
-        if isinstance(kind, str) and kind != "null":
-            prop["type"] = [kind, "null"]
-        elif isinstance(kind, list) and "null" not in kind:
-            prop["type"] = [*kind, "null"]
+        small["properties"][name] = _nullable(prop)
     return small
+
+
+def _nullable(prop):
+    """The same input rule, with null allowed as well."""
+    for key in ("anyOf", "oneOf"):
+        if isinstance(prop.get(key), list):
+            if {"type": "null"} not in prop[key]:
+                prop[key] = [*prop[key], {"type": "null"}]
+            return prop
+    if "$ref" in prop or "allOf" in prop:
+        return {"anyOf": [prop, {"type": "null"}]}
+    kind = prop.get("type")
+    if isinstance(kind, str) and kind != "null":
+        prop["type"] = [kind, "null"]
+    elif isinstance(kind, list) and "null" not in kind:
+        prop["type"] = [*kind, "null"]
+    # A fixed list of values must list null too, or null is still refused.
+    if isinstance(prop.get("enum"), list) and None not in prop["enum"]:
+        prop["enum"] = [*prop["enum"], None]
+    return prop
+
+
+# Keys that only repeat machine data. They never help an answer.
+_NOISE = {
+    "node_id",
+    "gravatar_id",
+    "site_admin",
+    "user_view_type",
+    "author_association",
+    "performed_via_github_app",
+    "reactions",
+    "_links",
+    "active_lock_reason",
+}
 
 
 def _prune(value):
@@ -221,7 +251,7 @@ def _prune(value):
             # API results repeat many machine-only addresses and IDs.
             if key != "html_url" and key.endswith("_url"):
                 continue
-            if key in ("node_id", "gravatar_id"):
+            if key in _NOISE:
                 continue
             inner = _prune(inner)
             if inner not in (None, "", [], {}):
@@ -232,17 +262,132 @@ def _prune(value):
     return value
 
 
-def result_text(result, limit) -> str:
+def _dumps(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def _shorten(value, limit):
+    """Every text value cut to `limit` characters; the structure stays."""
+    if isinstance(value, str):
+        return value if len(value) <= limit else value[:limit] + "…"
+    if isinstance(value, dict):
+        return {k: _shorten(v, limit) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shorten(v, limit) for v in value]
+    return value
+
+
+def _matches(value, words):
+    return len(words & _words(_dumps(value))) if words else 0
+
+
+def _main_list(data):
+    """The list that holds the results: the value itself, or a key such as items."""
+    if isinstance(data, list):
+        return None, data
+    if isinstance(data, dict):
+        lists = [(k, v) for k, v in data.items() if isinstance(v, list) and v]
+        if lists:
+            return max(lists, key=lambda kv: len(_dumps(kv[1])))
+    return None, None
+
+
+def _fit_json(data, limit, words):
+    for size in (600, 300, 150, 80):
+        small = _shorten(data, size)
+        text = _dumps(small)
+        if len(text) <= limit:
+            note = "" if size == 600 and small == data else "\n[Long values were shortened.]"
+            return text + note if len(text) + len(note) <= limit else text
+    small = _shorten(data, 80)
+    key, items = _main_list(small)
+    if not items:
+        return None
+    # Keep the items that share most words with the question, in their order.
+    order = sorted(range(len(items)), key=lambda i: -_matches(items[i], words))
+    keep = set()
+    note_room = 120
+    for index in order:
+        trial = [items[i] for i in sorted(keep | {index})]
+        whole = trial if key is None else {**small, key: trial}
+        if len(_dumps(whole)) + note_room > limit:
+            continue
+        keep.add(index)
+    if not keep:
+        return None
+    trial = [items[i] for i in sorted(keep)]
+    whole = trial if key is None else {**small, key: trial}
+    return (
+        _dumps(whole)
+        + f"\n[Showing {len(keep)} of {len(items)} items, those closest to the "
+        "question. The rest was cut.]"
+    )
+
+
+def _fit_text(text, limit, words):
+    """Plain text: the start, then the lines that share most words with the question."""
+    note = "\n[Some lines were cut.]"
+    room = limit - len(note)
+    if room <= 0:
+        return text[:limit]
+    lines = text.splitlines()
+    head, used, rest = [], 0, []
+    for index, line in enumerate(lines):
+        if used + len(line) + 1 > room // 2:
+            rest = list(enumerate(lines))[index:]
+            break
+        head.append(line)
+        used += len(line) + 1
+    chosen = []
+    for index, line in sorted(rest, key=lambda il: -len(words & _words(il[1]))):
+        if not words & _words(line):
+            break
+        if used + len(line) + 1 > room:
+            continue
+        chosen.append((index, line))
+        used += len(line) + 1
+    body = "\n".join(head + [line for _, line in sorted(chosen)])
+    if not body:
+        body = text[:room]
+    return body[:room] + note
+
+
+def fit(text, limit, question=""):
+    """A tool result in at most `limit` characters. JSON keeps its shape and the
+    items that match the question; the AI is told what was cut."""
+    if len(text) <= limit:
+        return text
+    words = _words(question) - _COMMON
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, (dict, list)):
+        fitted = _fit_json(data, limit, words)
+        if fitted is not None and len(fitted) <= limit + 200:
+            return fitted
+    return _fit_text(text, limit, words)
+
+
+# Words too common to say which part of a result matters.
+_COMMON = {
+    "the", "a", "an", "is", "are", "was", "of", "to", "in", "on", "for", "and",
+    "or", "my", "me", "i", "what", "why", "how", "when", "who", "which", "did",
+    "do", "does", "it", "this", "that", "with", "at", "by", "from", "show",
+    "list", "last", "latest", "get", "find", "tell", "about", "be", "can",
+}
+
+
+def result_text(result, limit, question="") -> str:
     """A tool result as short text. It is untrusted."""
     text = "\n".join(b["text"] for b in result.content if b["type"] == "text")
     if not text and result.structured is not None:
         text = json.dumps(result.structured, default=str)
     try:
-        text = json.dumps(
-            _prune(json.loads(text)), separators=(",", ":"), ensure_ascii=False
-        )
+        text = _dumps(_prune(json.loads(text)))
     except (ValueError, RecursionError):
         pass
     text = text.replace("\x00", "")
-    cut = len(text) > limit or result.truncated
-    return text[:limit] + ("\n[The rest was cut.]" if cut else "")
+    if result.truncated:
+        text += "\n[The server's reply was too long and was cut.]"
+    return fit(text, limit, question)

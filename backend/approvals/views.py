@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import IsAdmin, IsAdminOrEngineer
 from agent import runner
+from agent.guard import keep_unchanged
 from gateway import service
 from gateway.errors import GatewayError
 from gateway.models import McpTool
@@ -191,10 +192,17 @@ class ActionDetailView(APIView):
 
             # The risk is decided by the tool's reviewed tier, not by the editor.
             risk_level, tier = _risk_for(tool)
+            old_payload = action.payload or {}
             action.payload = {
-                **(action.payload or {}),
+                **old_payload,
                 "arguments": new_arguments,
                 "risk_tier": tier,
+                # D31: a warning stays only while its field keeps the copied value.
+                "warnings": keep_unchanged(
+                    old_payload.get("warnings"),
+                    old_payload.get("arguments") or {},
+                    new_arguments,
+                ),
             }
             action.risk_level = risk_level
             action.impact_summary = (
@@ -261,12 +269,18 @@ class ApproveActionView(APIView):
             executor.run_action.delay(str(action.pk))
         except Exception:
             queued = False
+        detail = (
+            "Approved. The action is running and will be checked."
+            if queued
+            # Say the truth: the scheduler queues it again within 5 minutes (2.3).
+            else "Approved, but it could not be queued yet. It starts within 5 minutes."
+        )
         return Response(
             {
                 "status": action.status,
                 "queued": queued,
                 "risk_level": action.risk_level,
-                "detail": "Approved. The action is running and will be checked.",
+                "detail": detail,
             },
             status=status.HTTP_202_ACCEPTED,
         )
@@ -310,9 +324,9 @@ class UndoActionView(APIView):
         action = AgentAction.objects.filter(pk=pk, org=request.user.org).first()
         if action is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
-        if action.status not in ("executed", "undo_failed"):
+        if not executor.ran(action):
             return Response(
-                {"detail": "Only an executed action can be undone."},
+                {"detail": "Only a change that ran can be undone."},
                 status=status.HTTP_409_CONFLICT,
             )
         if action.undo_status not in ("available", "failed") or not action.undo_payload:
@@ -355,6 +369,7 @@ class ActionStatusView(APIView):
                 "undo_status": action.undo_status,
                 "undo_result": action.undo_result,
                 "paged_at": action.paged_at,
+                "page_result": action.page_result,
                 "approved_at": action.approved_at,
                 "executed_at": action.executed_at,
                 "runbook_id": str(action.runbook_id) if action.runbook_id else None,
