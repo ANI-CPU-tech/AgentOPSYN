@@ -131,3 +131,17 @@ Restore was tested locally. Deploy and rollback are written but not yet run on a
 - Secrets are hidden from logs.
 - Docs match the code.
 - The owner reviews a working demo before the next stage.
+
+## End-to-end fix (branch `fix/end-to-end`, 2026-12-17)
+
+Item details and test names are in `PROGRESS.md` (Item table).
+
+- [x] Phases 0-2: security, chat, approvals, guard, drafts, rollout checks
+- [x] Phase 3 except 3.8 (one MCP session per run: open, KNOWN_ISSUES B38)
+- [x] Phase 4: logout, teams, members and passwords, Slack, alerts and test alert, documents
+- [x] Phase 5: get started, waiting reasons, formatted answers, next steps, live decisions, examples, layout in three browsers
+- [x] Phase 6: health checks, one embedding service, pinned database image, Node 24 and bundled fonts, dead code
+- [ ] 6.5: run `docker-compose.prod.yml` behind a local HTTPS proxy; see the new CI `e2e` job pass on GitHub
+- [x] Phase 7: 12 end-to-end scenarios pass on the real stack with stand-ins (`scripts/e2e.sh test`)
+- [ ] Phase 7 manual run with real Groq, real bge-m3 and `benchmark_search` (needs the owner)
+

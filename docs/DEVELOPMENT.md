@@ -101,6 +101,25 @@ Production setup, backups, restore, and deploy are in [OPERATIONS.md](OPERATIONS
 Search quality can be measured with `python manage.py benchmark_search` where
 the real bge-m3 model is available.
 
+## End-to-end run (Phase 7)
+
+```bash
+scripts/e2e.sh test     # 12 scenarios, Chromium, about 3 minutes
+scripts/e2e.sh layout   # 5.7: 11 pages at 390/768/1440 in Chromium, Firefox, WebKit (Docker image)
+scripts/e2e.sh stop     # stops the e2e containers; never use `down -v`
+```
+
+It is a separate Compose project (`runwise-e2e`, ports 18000 and 13000) with
+its own database, so your development data is never touched. Only the AI
+model, the search model and the tool server are stand-ins (`e2e/standins.py`).
+Each run clears the e2e project's Django cache so sign-up limits start fresh.
+
+## Search model service (6.2)
+
+Compose runs `embedder`, the only copy of bge-m3 (about 1.9 GB). Web, worker
+and agent call it at `EMBEDDING_URL`. Set `EMBEDDING_URL=` (empty) to load the
+model in each process instead.
+
 ## Common problems
 
 | Problem | Cause or fix |

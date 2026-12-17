@@ -59,6 +59,11 @@ Checked on 2026-12-08. Line numbers may move.
 | B35 | Groq's model filled optional tool inputs with `null` (e.g. `get_teams` `{"user": null}`); Groq refused the reply against the schema, all 3 retries failed, and the run skipped investigation ("The AI model could not process this request.") | `agent/tools.py` `compact_schema` lets optional inputs be null in the prompt; `agent/graph.py` `_arguments` drops null inputs before the call. The word fallback in `choose` also weights rare words higher |
 | B34 | On networks with DNS64 (some hotspots), hosts such as `github.com` also resolve to NAT64 addresses (`64:ff9b::/96`). The address check refused all NAT64 addresses, so every GitHub sign-in refresh failed with "The sign-in service did not answer." | `gateway/net.py` `is_public_ip` checks the IPv4 address inside a NAT64 address; private ones are still refused |
 | B32 | Every tool had to be allowed on the Connectors page before the AI could read with it | D19: the chat asks the person (`agent/graph.py` `ask_tools`, `agent/views.py` `ToolRequestView`, `gateway/service.py` `grant_for`, `policy/gateway.rego` `read_ok`) |
+| B35 | Fixed 2026-12-17 (found by the Phase 7 run): a suggested change kept the status it first showed, so a decision by another person or by Stop never appeared in the chat | `frontend/src/components/RunView.tsx` | Fixed | — |
+| B36 | Fixed 2026-12-17 (Phase 7): after Stop on a run waiting for a change, the chat stopped checking before the worker ended the run and kept saying "Needs a decision" | `frontend/src/components/AgentChat.tsx` | Fixed | — |
+| S21 | Fixed 2026-12-17 (5.3): a source link from a tool result was used as `href` without a check, so a `javascript:` link could run in the page; now only http(s) links open | `frontend/src/components/RunView.tsx` | Fixed | — |
+| B37 | Web, worker and agent still import PyTorch through `sentence_transformers` at start (about 400 MB each) although the embedder now holds the model; a lazy import would save it but tests patch that name | `backend/knowledge/tasks.py` | Open | Low |
+| B38 | 3.8 not done: each tool call opens a new MCP session and lists tools again | `backend/gateway/service.py` | Open | Medium |
 
 ## Fixed on 2026-12-08
 
