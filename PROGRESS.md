@@ -88,12 +88,12 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 5.5 | Chat and Approvals update when others decide | open | | |
 | 5.6 | Example questions that work | open | | |
 | 5.7 | Keyboard, widths, three browsers | open | | |
-| 6.1 | Production site cannot start (health check) | open | | |
+| 6.1 | Production site cannot start (health check) | fixed: `backend/middleware.py` answers `/api/health/` and `/api/ready/` before the host check and https redirect; other paths keep both | `backend.tests_health.ProductionHealthTests` | unit; prod compose not run yet (6.5) |
 | 6.2 | One embedding service | open | | |
-| 6.3 | Pin the database image | open | | |
-| 6.4 | Node, fonts, STATIC_ROOT, readiness | open | | |
+| 6.3 | DB image `latest` | fixed: pinned by digest to the running PostgreSQL 15.4 image in both Compose files and CI | `docker compose config -q` | read |
+| 6.4 | Node 20, fonts, STATIC_ROOT, ready checks | partly: `STATIC_ROOT` added; `/api/ready/` checks OPA and reports worker heartbeats. Node upgrade and bundled fonts not done | `tests_health.test_ready_needs_the_policy_service` | unit |
 | 6.5 | Production Compose behind HTTPS; CI locally | open | | |
-| 6.6 | Remove dead code | open | | |
+| 6.6 | Dead code | fixed: removed after checking callers (see KNOWN_ISSUES S20) | full suite 354 OK | unit |
 | 7 | End-to-end test with real services | open | | |
 
 ### Continue from here (2026-12-17, end of session 1)

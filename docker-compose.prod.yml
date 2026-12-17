@@ -26,7 +26,7 @@ x-backend: &backend
 
 services:
   db:
-    image: ankane/pgvector:latest
+    image: ankane/pgvector:latest@sha256:956744bd14e9cbdf639c61c2a2a7c7c2c48a9c8cdd42f7de4ac034f4e96b90f8  # 6.3: PostgreSQL 15.4; change only with a tested dump and restore
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-agentopsyn_db}

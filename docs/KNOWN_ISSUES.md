@@ -21,7 +21,7 @@ Checked on 2026-12-08. Line numbers may move.
 | B30 | After a failed check the action is `failed`, so the website offers no undo even though the tool ran | `approvals/executor.py`, `gateway/service.py` `undo_problem` | Code | Ask owner: allow undo of a failed action whose tool ran |
 | B31 | With `groq/openai/gpt-oss-20b`, the Plan step often gets "Parsing failed" from Groq (0 of 6 tries worked; `gpt-oss-120b` had 0 parse failures in 6) | `agent/llm.py`, setting `AI_MODEL` | Tested | Retries added (B26). Owner: choose the model |
 | P15 | Production web runs 4 gunicorn processes; each loads its own bge-m3 (about 2.3 GB), plus 1 in `worker` and 1 in `agent`: about 14 GB RAM | `docker-compose.prod.yml` | Code | Owner: server size, or fewer web processes |
-| S20 | Old API-key code still exists but nothing calls it: `integrations/handshakes.py`, `scrape_github_history`, `sync_all_github_repos`, `sync_notion_pages` | `integrations/` | Code | Delete with S19 when the owner agrees |
+| S20 | Fixed 2026-12-17 (D35, 6.6): `integrations/handshakes.py`, `scrape_github_history`, `sync_all_github_repos`, `sync_notion_pages`, `get_notion_page_text` and `approvals/safety.py` (`classify_risk`) removed; nothing called them. Stored `Integration` rows and tokens are untouched and wait for the owner (S19) | `integrations/`, `approvals/` | Fixed | — |
 
 ## Accepted limits
 
