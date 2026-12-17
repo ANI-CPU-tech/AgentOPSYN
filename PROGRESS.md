@@ -65,14 +65,14 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 | 2.9 | Check holds a worker for 5 minutes | fixed: one read per scheduled `check_action` task (status `waiting`), re-queued by `recover_stuck_actions` if lost | `ApprovalTests.test_check_waits_for_the_rollout_to_finish`, `test_rollout_that_never_finishes_...`, `test_lost_check_message_is_scheduled_again` | unit |
 | 2.10 | Run waiting for a change cannot be stopped | fixed: Stop rejects pending changes ("The person stopped the run.", audited) and ends the run; Stop button shown while a change waits | `ApprovalTests.test_stop_while_waiting_for_a_change_decision` (409 before) | unit |
 | 2.11 | Answer not updated after the change runs | fixed: a **Result** list is added to the answer after people decide | `ResultLineTests`, `ApprovalTests.test_wait_survives_a_restart_and_reject_finishes_it` | unit |
-| 3.1 | Tools without a read-only label are invisible | open | | |
-| 3.2 | Bulk tool review | open | | |
-| 3.3 | New connectors have no tools until "Load tools" | open | | |
-| 3.4 | One person can switch a tool off for everyone | open | | |
-| 3.5 | Slow tools cut off at 20 s | open | | |
-| 3.6 | Permission request never ends | open | | |
-| 3.7 | Slack and VS Code wrong message on tool permission | open | | |
-| 3.8 | Every call downloads the full tool list | open | | |
+| 3.1 | Tools without a read-only label are invisible | fixed: chat says "N tools need an admin's review" (only when the person is signed in) with /connectors; Connectors page shows the same count (`tool_count.needs_admin`) | `ChatToolPermissionTests.test_unlabeled_tools_are_reported_not_sign_in` | unit |
+| 3.2 | Review is one tool at a time | fixed: `POST /api/mcp/servers/<id>/tools/review/` (one audit entry per tool, per-tool errors); filters, select-all, "Allow as reads" when the server says read-only | `gateway...BulkReviewTests` (3) | unit (website: tsc only) |
+| 3.3 | No tools until "Load tools" | fixed: tools load after an admin's first sign-in | `FirstSignInTests` (2) | unit |
+| 3.4 | One person can switch a tool off for all | fixed: refused for that person only; `differs_at/for` shown to admins; reload decides | `ToolCallTests.test_changed_tool_is_stopped_before_it_runs`, `InjectionTests.test_changed_tool_is_not_run` (both changed to the new rule) | unit |
+| 3.5 | Slow tools cut at 20 s with a vague error | fixed: `MCP_TIMEOUT_SECONDS` (60) for httpx and the session; error names the server and seconds. Progress: the run shows its step and "Time used" | `ToolCallTests.test_slow_server_is_named_with_the_time_waited`, `test_default_limit_is_sixty_seconds` | unit |
+| 3.6 | Permission request never ends | fixed: ends after `PERMISSION_MAX_HOURS` (24) with a reason; "Ask again" on failed/stopped runs; `GET /api/query/waiting/`; Overview list and menu badge | `ChatToolPermissionTests.test_unanswered_permission_request_ends_with_a_reason` | unit (website: tsc only) |
+| 3.7 | Slack/VS Code wrong message on permission | fixed: Slack says "Allow GitHub: get_me on the website" with a link and sends the answer later; VS Code shows the same and keeps waiting | `SlackReplyTaskTests.test_permission_is_asked_for_then_the_answer_is_sent`; VS Code: `node --check` only | unit; VS Code not run |
+| 3.8 | Every call downloads the tool list | not fixed (C item, deferred to keep context for [R] items) | | |
 | 4.1 | Manage people, passwords, reset | open | | |
 | 4.2 | Teams: duplicate 500; members cannot choose | open | | |
 | 4.3 | VS Code sources, cancelled runs, changes | open | | |
@@ -101,7 +101,7 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 Phases 0, 1 and 2 are committed (session 2 finished Phase 2).
 Full backend suite: 334 pass. OPA 31/31. `tsc`, lint and contrast clean.
 
-Next: Phase 3 (item 3.1 onward). The Phase 2 notes below are kept for history.
+Phase 3 committed except 3.8. Next: Phase 4 (4.3 VS Code already done in Phase 3). The Phase 2 notes below are kept for history.
 
 1. **2.4 / 2.2 website:** `frontend/src/components/RunView.tsx` `Proposal`:
    use `action.page_result.sent` (now in the API) instead of `paged_at`; when

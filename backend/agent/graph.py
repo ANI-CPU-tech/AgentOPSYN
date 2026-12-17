@@ -22,7 +22,7 @@ from langgraph.types import interrupt
 from approvals.models import AgentAction
 from gateway import service
 from gateway.errors import GatewayError, NeedsSignIn
-from gateway.models import McpTool
+from gateway.models import McpServer, McpTool
 from knowledge.retriever import semantic_search
 
 from . import llm
@@ -1069,13 +1069,26 @@ def answer(state: State):
     if state["stopped"]:
         notes.append(f"Some steps were skipped. {state['stopped']}")
     if not any(f["kind"] == "tool" for f in findings) and not usable_tools(run, True):
-        notes.append(
-            "No connected tools could be used. Sign in to a connector on the "
-            "Connectors page."
-            if run.trigger == "question"
-            else "No connected tools could be used. An admin must choose an alert account "
-            "on the Connectors page and allow read-only tools."
+        waiting = service.waiting_for_review(run.org_id)
+        signed_in = any(
+            actor_for(run, server)
+            for server in McpServer.objects.filter(org_id=run.org_id, is_enabled=True)
         )
+        if waiting and signed_in:
+            # 3.1: the person signed in; the tools wait for an admin.
+            notes.append(
+                f"{waiting} tool{'s' if waiting != 1 else ''} need{'' if waiting != 1 else 's'} "
+                "an admin's review before the AI can use them. An admin can review "
+                "them on the Connectors page: /connectors"
+            )
+        else:
+            notes.append(
+                "No connected tools could be used. Sign in to a connector on the "
+                "Connectors page."
+                if run.trigger == "question"
+                else "No connected tools could be used. An admin must choose an alert "
+                "account on the Connectors page and allow read-only tools."
+            )
     good = {f["id"] for f in usable}
     AgentRun.objects.filter(pk=run.pk).update(
         answer=text,

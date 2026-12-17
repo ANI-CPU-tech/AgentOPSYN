@@ -55,6 +55,16 @@ function PendingCount() {
   );
 }
 
+function WaitingCount() {
+  const { waiting } = useSession();
+  if (!waiting.length) return null;
+  return (
+    <span aria-label={`${waiting.length} waiting for your answer`} className="ml-auto rounded-md bg-warning px-1.5 font-mono text-xs text-warning-foreground">
+      {waiting.length}
+    </span>
+  );
+}
+
 /** The section links. One highlight slides behind the active link, measured from the DOM. */
 function NavLinks({ layout }: { layout: 'sidebar' | 'strip' }) {
   const pathname = usePathname();
@@ -106,6 +116,7 @@ function NavLinks({ layout }: { layout: 'sidebar' | 'strip' }) {
                 </span>
                 {item.label}
                 {item.href === '/approvals' && <PendingCount />}
+                {item.href === '/ask' && <WaitingCount />}
               </Link>
             </li>
           );

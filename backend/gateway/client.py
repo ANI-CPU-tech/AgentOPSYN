@@ -4,15 +4,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import anyio
+import httpx2
 from asgiref.sync import async_to_sync
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import Implementation
 
 from .errors import GatewayError, NeedsSignIn, ServerUnavailable
-from .net import GuardedTransport, make_client
+from .net import GuardedTransport, make_client, timeout_seconds
 
-CALL_TIMEOUT_SECONDS = 30
 MAX_TOOLS = 500
 MAX_PAGES = 20
 MAX_RESULT_CHARS = 100_000
@@ -93,11 +93,12 @@ def _leaf_errors(exc):
         yield exc
 
 
-async def _session(url, token, work):
+async def _session(url, token, work, label="The server"):
     transport = GuardedTransport()
     headers = {"Authorization": f"Bearer {token}"} if token else {}
+    seconds = timeout_seconds()
     try:
-        with anyio.fail_after(CALL_TIMEOUT_SECONDS):
+        with anyio.fail_after(seconds):
             async with make_client(transport, headers) as http:
                 stream = streamable_http_client(
                     url, http_client=http, max_sse_event_size=4_000_000
@@ -105,7 +106,7 @@ async def _session(url, token, work):
                 async with Client(
                     stream,
                     client_info=Implementation(name="RunWISE", version="1.0"),
-                    read_timeout_seconds=CALL_TIMEOUT_SECONDS,
+                    read_timeout_seconds=seconds,
                     cache=None,
                 ) as client:
                     return await work(client)
@@ -118,19 +119,26 @@ async def _session(url, token, work):
             raise NeedsSignIn("Sign in to this server again.") from None
         if transport.last_auth_error == 403:
             raise ServerUnavailable(
-                "The server refused this request. Your account may lack permission.",
+                f"{label} refused this request. Your account may lack permission.",
                 code="forbidden_by_server",
             ) from None
-        if any(isinstance(leaf, TimeoutError) for leaf in _leaf_errors(exc)):
-            raise ServerUnavailable("The server took too long to answer.") from None
-        raise ServerUnavailable("The server could not complete the request.") from exc
+        # 3.5: say who was slow and for how long, not a vague failure.
+        if any(
+            isinstance(leaf, (TimeoutError, httpx2.TimeoutException))
+            for leaf in _leaf_errors(exc)
+        ):
+            raise ServerUnavailable(
+                f"{label} did not answer within {seconds} seconds.",
+                code="server_timeout",
+            ) from None
+        raise ServerUnavailable(f"{label} could not complete the request.") from exc
 
 
-def list_tools(url, token) -> list[ToolInfo]:
-    return async_to_sync(_session)(url, token, _list_all)
+def list_tools(url, token, label="The server") -> list[ToolInfo]:
+    return async_to_sync(_session)(url, token, _list_all, label)
 
 
-def call_tool(url, token, name, arguments, check_tool) -> ToolResult:
+def call_tool(url, token, name, arguments, check_tool, label="The server") -> ToolResult:
     """`check_tool(ToolInfo | None)` runs on the live tool just before the call.
 
     A failure after the call was sent raises code "result_unknown": the server
@@ -146,7 +154,7 @@ def call_tool(url, token, name, arguments, check_tool) -> ToolResult:
         return _limit_result(await client.call_tool(name, arguments))
 
     try:
-        return async_to_sync(_session)(url, token, work)
+        return async_to_sync(_session)(url, token, work, label)
     except ServerUnavailable as exc:
         if not sent:
             raise

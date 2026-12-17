@@ -230,6 +230,11 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
                           <StopIcon /> Stop
                         </button>
                       )}
+                      {(item.run?.status === "failed" || item.run?.status === "cancelled") && (
+                        <button type="button" onClick={() => send(item.query_text)} disabled={sending} className={buttonClass("secondary", "sm")}>
+                          Ask again
+                        </button>
+                      )}
                       {!working && answerText(item) && <CopyButton text={answerText(item)} label="Copy answer" />}
                       {!working && item.response_text && (
                         <button

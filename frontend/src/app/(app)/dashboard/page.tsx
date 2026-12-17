@@ -63,7 +63,7 @@ function Step({ done, href, children }: { done: boolean; href: string; children:
 }
 
 export default function OverviewPage() {
-  const { user, pending } = useSession();
+  const { user, pending, waiting } = useSession();
   const router = useRouter();
   const decides = canDecide(user);
   const [questions, setQuestions] = useState<Loaded<Question[]>>(null);
@@ -125,6 +125,24 @@ export default function OverviewPage() {
           Nothing runs until a person approves the exact inputs.
         </Callout>
       ) : null}
+      {waiting.length > 0 && (
+        <Callout
+          tone="warning"
+          icon={<ChatIcon />}
+          title={waiting.length === 1 ? '1 question is waiting for your answer' : `${waiting.length} questions are waiting for your answer`}
+        >
+          <ul className="mt-1 space-y-1">
+            {waiting.map((w) => (
+              <li key={w.query_id}>
+                <Link href={`/ask?id=${w.query_id}`} className="font-medium text-primary hover:underline">
+                  {w.question || 'Your question'}
+                </Link>{' '}
+                wants to use {w.tool}. It ends {dateTime(w.ends_at)} if nobody answers.
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      )}
       {resign.length > 0 && (
         <Callout
           tone="info"

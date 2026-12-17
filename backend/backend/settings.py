@@ -192,6 +192,8 @@ OPA_URL = os.getenv("OPA_URL", "http://opa:8181").rstrip("/")
 # Local test servers that may skip the https and private-address rules.
 # Ignored in production.
 DEBUG_MCP_HOSTS = env_list("DEBUG_MCP_HOSTS") if DEBUG else []
+# 3.5: one limit for every request to an MCP server, in seconds.
+MCP_TIMEOUT_SECONDS = int(os.getenv("MCP_TIMEOUT_SECONDS", "60"))
 
 FERNET_KEY = os.getenv("FERNET_KEY")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
@@ -204,6 +206,8 @@ AI_API_BASE = os.getenv("AI_API_BASE") or None
 # Groq's free plan allows 8,000 tokens per minute, so one request must stay small.
 AI_MAX_PROMPT_CHARS = int(os.getenv("AI_MAX_PROMPT_CHARS", "16000"))
 AI_REQUEST_TIMEOUT_SECONDS = int(os.getenv("AI_REQUEST_TIMEOUT_SECONDS", "45"))
+# 3.6: a tool permission request in the chat ends after this many hours.
+PERMISSION_MAX_HOURS = int(os.getenv("PERMISSION_MAX_HOURS", "24"))
 AI_RUN_MAX_SECONDS = int(os.getenv("AI_RUN_MAX_SECONDS", "240"))
 AI_RUN_MAX_TOKENS = int(os.getenv("AI_RUN_MAX_TOKENS", "40000"))
 AI_RUN_MAX_COST_USD = Decimal(os.getenv("AI_RUN_MAX_COST_USD", "0.05"))

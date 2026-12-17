@@ -373,42 +373,96 @@ def _slack_polls():
     return (settings.AI_RUN_MAX_SECONDS + 120) // SLACK_POLL_SECONDS
 
 
-def _finished_run(task, run_id):
-    """The run once it has an answer. Otherwise checks again later without
-    holding a worker thread: approved actions share these threads."""
+PERMISSION_POLL_SECONDS = 15
+
+
+def _asking(run):
+    """Pending tool permission requests of a run (3.7)."""
+    return list(
+        run.tool_requests.filter(status="pending").select_related("tool__server")[:3]
+    )
+
+
+def _permission_text(run, asking):
+    names = ", ".join(f"{r.tool.server.name}: {r.tool.name}" for r in asking)
+    return (
+        f"RunWISE needs your permission to use {names}. Allow it on the website: "
+        f"{settings.FRONTEND_URL}/ask?id={run.query_log_id}\n"
+        "The answer will be sent here when it is ready."
+    )
+
+
+def _finished_run(task, run_id, told=False):
+    """The run once it has an answer, or once it needs the person's permission.
+    Otherwise checks again later without holding a worker thread: approved
+    actions share these threads."""
     from agent.models import AgentRun
 
     run = AgentRun.objects.filter(pk=run_id).first()
-    if run is None or run.status in AgentRun.FINAL or run.status == "waiting_approval":
+    if run is None or run.status in AgentRun.FINAL:
         return run
+    if run.status == "waiting_approval":
+        asking = _asking(run)
+        if not asking or not told:
+            return run
+        # Told already: wait for the person, slowly, up to the permission limit.
+        polls = settings.PERMISSION_MAX_HOURS * 3600 // PERMISSION_POLL_SECONDS + 10
+        if task.request.retries >= polls:
+            return "late"
+        raise task.retry(countdown=PERMISSION_POLL_SECONDS, max_retries=polls)
     if task.request.retries >= _slack_polls():
         return "late"
-    raise task.retry(countdown=SLACK_POLL_SECONDS, max_retries=_slack_polls())
+    countdown = PERMISSION_POLL_SECONDS if told else SLACK_POLL_SECONDS
+    raise task.retry(countdown=countdown, max_retries=_slack_polls())
 
 
 LATE = "This is taking longer than usual. Open RunWISE to see the answer."
 
 
+def _reply_text(task, run, told, again):
+    """The text to send now, after scheduling the later answer if needed."""
+    if run == "late":
+        return LATE
+    asking = _asking(run) if run.status == "waiting_approval" else []
+    if asking and not told:
+        again()
+        return _permission_text(run, asking)
+    return _slack_answer_text(run)
+
+
 @shared_task(bind=True)
-def post_slack_answer(self, run_id: str, response_url: str):
+def post_slack_answer(self, run_id: str, response_url: str, told: bool = False):
     """Send one run's answer back to the Slack command that asked."""
     # The address comes from a signed Slack request; still never post elsewhere.
     if not response_url.startswith(SLACK_RESPONSE_PREFIX):
         logger.warning("Refusing a Slack reply address outside Slack.")
         return False
-    run = _finished_run(self, run_id)
+    run = _finished_run(self, run_id, told)
     if run is None:
         return False
-    return _post_slack(response_url, LATE if run == "late" else _slack_answer_text(run))
+    text = _reply_text(
+        self, run, told,
+        lambda: post_slack_answer.apply_async(
+            (run_id, response_url), {"told": True}, countdown=PERMISSION_POLL_SECONDS
+        ),
+    )
+    return _post_slack(response_url, text)
 
 
 @shared_task(bind=True)
-def post_slack_channel_answer(self, run_id: str, channel: str, thread_ts: str = ""):
+def post_slack_channel_answer(
+    self, run_id: str, channel: str, thread_ts: str = "", told: bool = False
+):
     """Post one run's answer in the channel that asked."""
-    run = _finished_run(self, run_id)
+    run = _finished_run(self, run_id, told)
     if run is None:
         return False
-    text = LATE if run == "late" else _slack_answer_text(run)
+    text = _reply_text(
+        self, run, told,
+        lambda: post_slack_channel_answer.apply_async(
+            (run_id, channel, thread_ts), {"told": True}, countdown=PERMISSION_POLL_SECONDS
+        ),
+    )
     return post_slack_message(channel, text, thread_ts)
 
 

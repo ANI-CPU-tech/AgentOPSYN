@@ -31,6 +31,11 @@
           "type": "string",
           "default": "http://localhost:8000/api",
           "description": "RunWISE API address."
+        },
+        "agentopsyn.websiteUrl": {
+          "type": "string",
+          "default": "http://localhost:3000",
+          "description": "RunWISE website address, for links to allow tools and approve changes."
         }
       }
     }

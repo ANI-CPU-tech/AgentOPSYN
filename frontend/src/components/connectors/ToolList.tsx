@@ -3,9 +3,27 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SearchIcon } from '@/components/icons';
 import { Badge, buttonClass, inputClass, JsonBlock, LoadingState, Notice, Spinner } from '@/components/ui';
-import { RISK, riskOf } from '@/lib/format';
+import { dateTime, RISK, riskOf } from '@/lib/format';
 import { api, ApiError, errorText } from '@/utils/api';
 import type { Server, Tool } from './shared';
+
+const FILTERS = {
+  all: 'All tools',
+  review: 'Need review',
+  reads: 'Server says read-only',
+  allowed: 'Allowed',
+  off: 'Off',
+} as const;
+type Filter = keyof typeof FILTERS;
+
+const says = (tool: Tool) => tool.annotations.read_only_hint === true && tool.annotations.destructive_hint !== true;
+
+const matches = (tool: Tool, filter: Filter) =>
+  filter === 'all' ||
+  (filter === 'review' && (tool.status === 'new' || tool.status === 'changed')) ||
+  (filter === 'reads' && says(tool)) ||
+  (filter === 'allowed' && tool.allowed) ||
+  (filter === 'off' && !tool.allowed && tool.status === 'reviewed');
 
 const STATUS = { new: 'New', reviewed: 'Reviewed', changed: 'Changed since review', missing: 'No longer offered' };
 
@@ -20,6 +38,11 @@ export default function ToolList({ server, isAdmin, canRun, onChange }: Props) {
   const [tools, setTools] = useState<Tool[] | null>(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkTier, setBulkTier] = useState(1);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkNote, setBulkNote] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -42,7 +65,40 @@ export default function ToolList({ server, isAdmin, canRun, onChange }: Props) {
   if (!tools) return <div className="mt-4">{error ? <Notice text={error} /> : <LoadingState label="Loading tools…" />}</div>;
 
   const words = search.trim().toLowerCase();
-  const shown = tools.filter((t) => `${t.name} ${t.title} ${t.description}`.toLowerCase().includes(words));
+  const shown = tools.filter((t) => matches(t, filter) && `${t.name} ${t.title} ${t.description}`.toLowerCase().includes(words));
+  const reviewable = shown.filter((t) => t.status !== 'missing');
+  const chosen = tools.filter((t) => picked.has(t.id) && t.status !== 'missing');
+  const allPicked = reviewable.length > 0 && reviewable.every((t) => picked.has(t.id));
+  const toggle = (id: string) =>
+    setPicked((old) => {
+      const next = new Set(old);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  // 3.2: one explicit decision for many tools; the server audits each one.
+  const bulk = async (allowed: boolean, risk_tier: number) => {
+    setBulkBusy(true);
+    setBulkNote('');
+    try {
+      const reply = await api<{ reviewed: string[]; errors: { id: string; detail: string }[] }>(`/mcp/servers/${server.id}/tools/review/`, 'POST', {
+        tools: chosen.map((t) => ({ id: t.id, fingerprint: t.fingerprint })),
+        allowed,
+        risk_tier,
+      });
+      const names = new Map(tools.map((t) => [t.id, t.name]));
+      setBulkNote(
+        [`${reply.reviewed.length} reviewed.`, ...reply.errors.map((e) => `${names.get(e.id) ?? e.id}: ${e.detail}`)].join('\n'),
+      );
+      setPicked(new Set());
+      await changed();
+    } catch (err) {
+      setBulkNote(errorText(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
   return (
     <div className="mt-4 space-y-3 border-t pt-4">
       <Notice text={error} />
@@ -57,17 +113,89 @@ export default function ToolList({ server, isAdmin, canRun, onChange }: Props) {
           <input type="search" className={`${inputClass} pl-9`} aria-label={`Search ${server.name} tools`} placeholder="Search tools" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
       )}
+      {isAdmin && tools.length > 1 && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <label className="flex items-center gap-2">
+            Show
+            <select className={`${inputClass} w-auto py-1.5`} value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
+              {Object.entries(FILTERS).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={allPicked}
+              onChange={() => setPicked(allPicked ? new Set() : new Set(reviewable.map((t) => t.id)))}
+            />
+            Select all shown ({reviewable.length})
+          </label>
+        </div>
+      )}
+      {isAdmin && chosen.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted p-3 text-sm" role="group" aria-label="Review selected tools">
+          <span className="font-medium">{chosen.length} selected</span>
+          {chosen.every(says) && (
+            <button type="button" className={buttonClass('primary', 'sm')} disabled={bulkBusy} onClick={() => bulk(true, 0)}>
+              Allow as reads (risk 0)
+            </button>
+          )}
+          <label className="flex items-center gap-2">
+            Risk
+            <select className={`${inputClass} w-auto py-1.5`} value={bulkTier} onChange={(e) => setBulkTier(Number(e.target.value))}>
+              {RISK.map((r, i) => (
+                <option key={r.label} value={i}>
+                  {i}: {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className={buttonClass('secondary', 'sm')} disabled={bulkBusy} onClick={() => bulk(true, bulkTier)}>
+            Allow at risk {bulkTier}
+          </button>
+          <button type="button" className={buttonClass('ghost', 'sm')} disabled={bulkBusy} onClick={() => bulk(false, bulkTier)}>
+            Keep off
+          </button>
+          {bulkBusy && <Spinner />}
+        </div>
+      )}
+      {bulkNote && <p role="status" className="text-sm whitespace-pre-wrap">{bulkNote}</p>}
       {shown.length === 0 && <p className="text-sm text-muted-foreground">{tools.length ? 'No tool matches.' : 'No tools are allowed yet.'}</p>}
       <ul className="space-y-3">
         {shown.map((tool) => (
-          <ToolRow key={`${tool.id}-${tool.fingerprint}-${tool.allowed}-${tool.risk_tier}`} tool={tool} isAdmin={isAdmin} canRun={canRun} onChange={changed} />
+          <ToolRow
+            key={`${tool.id}-${tool.fingerprint}-${tool.allowed}-${tool.risk_tier}`}
+            tool={tool}
+            isAdmin={isAdmin}
+            canRun={canRun}
+            onChange={changed}
+            picked={picked.has(tool.id)}
+            onPick={() => toggle(tool.id)}
+          />
         ))}
       </ul>
     </div>
   );
 }
 
-function ToolRow({ tool, isAdmin, canRun, onChange }: { tool: Tool; isAdmin: boolean; canRun: boolean; onChange: () => Promise<void> }) {
+function ToolRow({
+  tool,
+  isAdmin,
+  canRun,
+  onChange,
+  picked,
+  onPick,
+}: {
+  tool: Tool;
+  isAdmin: boolean;
+  canRun: boolean;
+  onChange: () => Promise<void>;
+  picked: boolean;
+  onPick: () => void;
+}) {
   const [tier, setTier] = useState(tool.risk_tier);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -119,7 +247,10 @@ function ToolRow({ tool, isAdmin, canRun, onChange }: { tool: Tool; isAdmin: boo
   return (
     <li className="rounded-md border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-mono text-sm font-medium break-all">{tool.name}</h3>
+        <h3 className="flex items-center gap-2 font-mono text-sm font-medium break-all">
+          {isAdmin && tool.status !== 'missing' && <input type="checkbox" checked={picked} onChange={onPick} aria-label={`Select ${tool.name}`} />}
+          {tool.name}
+        </h3>
         {tool.allowed ? (
           <Badge tone={risk.tone}>Allowed · {risk.label}</Badge>
         ) : tool.status === 'reviewed' ? (
@@ -131,6 +262,12 @@ function ToolRow({ tool, isAdmin, canRun, onChange }: { tool: Tool; isAdmin: boo
       {/* This text comes from the server. It is shown as plain text only. */}
       <p className="mt-2 max-h-60 overflow-y-auto text-sm whitespace-pre-wrap break-words text-muted-foreground">{tool.description || 'No description.'}</p>
       {hints.length > 0 && <p className="mt-2 text-xs text-muted-foreground">The server {hints.join(' and ')}.</p>}
+      {isAdmin && tool.differs_at && (
+        <p className="mt-2 text-xs text-warning">
+          The server described this tool differently for {tool.differs_for || 'one person'} on {dateTime(tool.differs_at)}, so their call was refused. Load the tools again to
+          review the new version.
+        </p>
+      )}
       <details className="mt-2 text-xs text-muted-foreground">
         <summary className="w-fit cursor-pointer rounded-sm hover:text-foreground">Inputs</summary>
         <div className="mt-2">

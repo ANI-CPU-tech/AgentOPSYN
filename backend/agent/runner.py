@@ -16,7 +16,7 @@ from django.utils import timezone  # noqa: E402
 
 from . import heartbeat  # noqa: E402
 from .llm import AgentStop, check_org_limits  # noqa: E402
-from .models import AgentRun, QueryLog, RunStep  # noqa: E402
+from .models import AgentRun, QueryLog, RunStep, ToolRequest  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -266,9 +266,43 @@ def expire_queued():
             )
 
 
+PERMISSION_TIMEOUT_ERROR = (
+    "Nobody answered the request to use {tool} within {hours} hours, so this "
+    "question ended. Ask again to start over."
+)
+
+
+def expire_permission_requests():
+    """A tool permission request ends after PERMISSION_MAX_HOURS (3.6)."""
+    hours = max(1, int(getattr(settings, "PERMISSION_MAX_HOURS", 24)))
+    cutoff = timezone.now() - timedelta(hours=hours)
+    old = ToolRequest.objects.filter(
+        status="pending", created_at__lt=cutoff, run__status="waiting_approval"
+    ).select_related("tool__server")
+    with _checkpointer() as (saver, conn):
+        for request in old[:100]:
+            run_id = str(request.run_id)
+            if not _lock(conn, run_id):
+                continue
+            try:
+                run = AgentRun.objects.get(pk=run_id)
+                if run.status == "waiting_approval":
+                    label = f"{request.tool.server.name}: {request.tool.name}"
+                    _finish(
+                        saver, run, "failed",
+                        PERMISSION_TIMEOUT_ERROR.format(tool=label, hours=hours),
+                    )
+            finally:
+                conn.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                    [f"agent-run:{run_id}"],
+                )
+
+
 def restart_stuck():
     """Re-queue runs whose worker died or whose queue message was lost."""
     expire_queued()
+    expire_permission_requests()
     old = timezone.now() - timedelta(minutes=3)
     stuck = AgentRun.objects.filter(status__in=AgentRun.ACTIVE, updated_at__lt=old)
     for pk in stuck.values_list("pk", flat=True)[:100]:

@@ -351,7 +351,9 @@ class InjectionTests(AgentTestCase):
         run = self.ask(replies=[TRIAGE, said("", READ), said("DONE"), said("ok [S1]")])
         self.assertEqual(self.provider.calls, [])
         self.assertTrue(run.sources[0]["failed"])
-        self.assertFalse(McpTool.objects.get(name="echo").allowed)
+        # 3.4: refused for this person and reported; an admin's reload decides
+        # for everyone.
+        self.assertIsNotNone(McpTool.objects.get(name="echo").differs_at)
 
     def test_tool_switched_off_during_the_run_is_not_run(self):
         tool = self.ready_tool()
@@ -1123,6 +1125,16 @@ class ChatToolPermissionTests(AgentTestCase):
         McpTool.objects.filter(name="echo").update(fingerprint="f" * 64)
         self.assertEqual(self.answer(run, "once").status_code, 409)
 
+    def test_unlabeled_tools_are_reported_not_sign_in(self):
+        # 3.1: before, the person was told to sign in although they had.
+        tool = self.unreviewed_tool()
+        McpTool.objects.filter(server=tool.server).update(annotations={})
+        run = self.ask(replies=[TRIAGE, said("I could not check.")])
+        self.assertIn("2 tools need an admin's review", run.notice)
+        self.assertNotIn("Sign in", run.notice)
+        servers = self.api(self.engineer).get("/api/mcp/servers/").data
+        self.assertEqual(servers[0]["tool_count"]["needs_admin"], 2)
+
     def test_admin_turned_off_tool_is_never_asked(self):
         tool = self.unreviewed_tool()
         self.assertEqual(self.review(tool, False, 0).status_code, 200)
@@ -1143,6 +1155,26 @@ class ChatToolPermissionTests(AgentTestCase):
         self.run_with(run)
         self.assertEqual(run.status, "cancelled")
         self.assertEqual(run.tool_requests.get().status, "denied")
+
+    def test_unanswered_permission_request_ends_with_a_reason(self):
+        # 3.6: before, a request could wait for ever.
+        run = self.waiting_run()
+        data = self.api(self.admin).get("/api/query/waiting/").data
+        self.assertEqual([w["query_id"] for w in data], [str(run.query_log_id)])
+        self.assertEqual(self.api(self.engineer).get("/api/query/waiting/").data, [])
+        runner.expire_permission_requests()
+        run.refresh_from_db()
+        self.assertEqual(run.status, "waiting_approval")
+        ToolRequest.objects.filter(run=run).update(
+            created_at=timezone.now() - timedelta(hours=25)
+        )
+        runner.restart_stuck()
+        run.refresh_from_db()
+        self.assertEqual(run.status, "failed")
+        self.assertIn("within 24 hours", run.error)
+        self.assertIn("Ask again", run.error)
+        self.assertEqual(run.tool_requests.get().status, "denied")
+        self.assertEqual(self.api(self.admin).get("/api/query/waiting/").data, [])
 
     def test_gateway_refuses_someone_elses_answer(self):
         run = self.waiting_run()

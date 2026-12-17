@@ -18,7 +18,11 @@ from .errors import GatewayError
 
 ALLOWED_PORTS = {443, 8443}
 MAX_RESPONSE_BYTES = 5_000_000
-TIMEOUT = httpx2.Timeout(20, connect=8)
+
+
+def timeout_seconds() -> int:
+    """One limit for every MCP request (3.5). Default 60 s."""
+    return max(1, int(getattr(settings, "MCP_TIMEOUT_SECONDS", 60)))
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
@@ -159,7 +163,7 @@ def make_client(transport=None, headers=None) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
         transport=transport or GuardedTransport(),
         headers={"User-Agent": "RunWISE", **(headers or {})},
-        timeout=TIMEOUT,
+        timeout=httpx2.Timeout(timeout_seconds(), connect=8),
         follow_redirects=False,
         trust_env=False,
     )

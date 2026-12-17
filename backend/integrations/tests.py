@@ -413,6 +413,40 @@ class SlackReplyTaskTests(TestCase):
             self.assertTrue(tasks.post_slack_answer.run(str(self.run.pk), self.URL))
         self.assertIn("It is X.", post.call_args.args[1])
 
+    def test_permission_is_asked_for_then_the_answer_is_sent(self):
+        # 3.7: before, Slack said "A change is waiting" and never answered.
+        from agent.models import ToolRequest
+        from gateway.models import McpServer, McpTool
+
+        from . import tasks
+
+        server = McpServer.objects.create(org=self.org, name="GitHub", url="https://x.test/mcp")
+        tool = McpTool.objects.create(server=server, name="get_me", fingerprint="f")
+        AgentRun.objects.filter(pk=self.run.pk).update(status="waiting_approval")
+        ToolRequest.objects.create(
+            org=self.org, run=self.run, user=self.user, tool=tool, fingerprint="f"
+        )
+        with mock.patch.object(tasks, "_post_slack", return_value=True) as post, \
+                mock.patch.object(tasks.post_slack_answer, "apply_async") as later:
+            tasks.post_slack_answer.run(str(self.run.pk), self.URL)
+        text = post.call_args.args[1]
+        self.assertIn("Allow it on the website", text)
+        self.assertIn("GitHub: get_me", text)
+        self.assertNotIn("A change is waiting", text)
+        self.assertEqual(later.call_args.args[1], {"told": True})
+        # Still waiting: no second message, just a slow re-check.
+        with mock.patch.object(
+            tasks.post_slack_answer, "retry", side_effect=RuntimeError("later")
+        ), mock.patch.object(tasks, "_post_slack") as post:
+            with self.assertRaisesMessage(RuntimeError, "later"):
+                tasks.post_slack_answer.run(str(self.run.pk), self.URL, told=True)
+        post.assert_not_called()
+        AgentRun.objects.filter(pk=self.run.pk).update(status="done", answer="You are octocat.")
+        ToolRequest.objects.update(status="done")
+        with mock.patch.object(tasks, "_post_slack", return_value=True) as post:
+            tasks.post_slack_answer.run(str(self.run.pk), self.URL, told=True)
+        self.assertIn("You are octocat.", post.call_args.args[1])
+
     def test_refuses_a_reply_address_outside_slack(self):
         from . import tasks
 

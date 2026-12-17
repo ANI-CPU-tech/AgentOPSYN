@@ -49,6 +49,7 @@ class FakeProvider:
         self.expires_in = 3600
         self.allow_registration = True
         self.huge = False
+        self.slow = 0
         self.pkce = ["S256"]
         self.metadata_failures = 0
         self.openid_without_pkce = False
@@ -64,6 +65,7 @@ class FakeProvider:
         )
         def echo(text: str) -> str:
             provider.calls.append(("echo", text))
+            time.sleep(provider.slow)
             return "x" * 6_000_000 if provider.huge else text
 
         @server.tool(

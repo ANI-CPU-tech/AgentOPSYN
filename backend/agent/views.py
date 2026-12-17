@@ -1,5 +1,7 @@
 import uuid
+from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -74,6 +76,38 @@ def _own_queries(request):
     return QueryLog.objects.filter(
         org=request.user.org, user=request.user
     ).select_related("user", "run")
+
+
+class WaitingQuestionsView(APIView):
+    """The person's own questions waiting for their permission (3.6)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        hours = settings.PERMISSION_MAX_HOURS
+        requests = (
+            ToolRequest.objects.filter(
+                org=request.user.org,
+                user=request.user,
+                status="pending",
+                run__status="waiting_approval",
+            )
+            .select_related("run__query_log", "tool__server")
+            .order_by("-created_at")[:20]
+        )
+        return Response(
+            [
+                {
+                    "query_id": str(r.run.query_log_id),
+                    "question": (r.run.input_text or "")[:200],
+                    "tool": f"{r.tool.server.name}: {r.tool.name}",
+                    "asked_at": r.created_at,
+                    "ends_at": r.created_at + timedelta(hours=hours),
+                }
+                for r in requests
+                if r.run.query_log_id
+            ]
+        )
 
 
 class QueryHistoryView(APIView):
