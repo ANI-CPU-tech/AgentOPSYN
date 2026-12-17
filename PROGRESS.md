@@ -101,7 +101,7 @@ search model, or tool server), **unit** (Django test with fakes), **not tested**
 Phases 0, 1 and 2 are committed (session 2 finished Phase 2).
 Full backend suite: 334 pass. OPA 31/31. `tsc`, lint and contrast clean.
 
-Phase 3 committed except 3.8. Phase 4: 4.2, 4.3, 4.6 (API), 4.7, 4.8 committed; 350 tests pass. Next: 4.6 documents page, 4.1 members/account, 4.5 alerts text, then Phases 5-7, then 3.8. The original prompt is saved at /tmp/claude-1000/s/422447298059/scratchpad/master_prompt.md (may be cleared; the transcript has it too). The Phase 2 notes below are kept for history.
+State at 6d2e7ad (session 2): Phases 2-3 done (3.8 open); Phase 4 done except 4.1 (Members/Account pages, last admin, reset link, removal ends sessions), 4.5 (alerts text, Datadog payload, test button) and the 4.6 website Documents page; Phase 6: 6.1, 6.3, 6.6 done, 6.4 partly (Node > 20 and bundled fonts open), 6.2 (one embedding service) and 6.5 (prod compose behind HTTPS proxy, CI locally) open. Phase 5 (website) and Phase 7 (E2E with real services, 12 scenarios; then real Groq + bge-m3 + `benchmark_search`) not started. Open [R] item: Phase 7 E2E only. 354 backend tests pass. Next order: 4.1, 4.5, 4.6 page, Phase 5, 6.2, 6.4, 6.5, Phase 7, 3.8, then PLAN.md and the final report. The original prompt is in the session transcript (search for 'Master prompt').
 
 1. **2.4 / 2.2 website:** `frontend/src/components/RunView.tsx` `Proposal`:
    use `action.page_result.sent` (now in the API) instead of `paged_at`; when
