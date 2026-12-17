@@ -423,3 +423,28 @@ class DocumentTests(TestCase):
         self.assertEqual(api.post("/api/runbooks/search/", {"query": 5}, format="json").status_code, 400)
         with mock.patch("runbooks.views._embed"):
             self.assertEqual(api.post("/api/runbooks/", {"title": 123, "content": "ok"}, format="json").status_code, 201)
+
+
+class RemoteModelTests(TestCase):
+    """6.2: web, worker and agent ask the one embedder service."""
+
+    @override_settings(EMBEDDING_URL="http://embedder.test:8001")
+    def test_remote_model_is_used_when_configured(self):
+        reply = mock.Mock(status_code=200)
+        reply.json.return_value = {"vectors": [[0.1, 0.2]]}
+        with mock.patch("requests.post", return_value=reply) as post:
+            vectors = tasks.get_model(wait=False).encode(["hi"])
+        self.assertEqual(vectors.shape, (1, 2))
+        self.assertEqual(post.call_args.args[0], "http://embedder.test:8001/embed")
+        self.assertIsNone(tasks._model)  # No local copy was loaded.
+
+    @override_settings(EMBEDDING_URL="http://embedder.test:8001")
+    def test_unreachable_or_loading_service_means_not_ready(self):
+        import requests
+
+        with mock.patch("requests.post", side_effect=requests.ConnectionError()):
+            with self.assertRaises(tasks.ModelNotReady):
+                retriever.encode_query("hi")
+        with mock.patch("requests.post", return_value=mock.Mock(status_code=503)):
+            with self.assertRaises(tasks.ModelNotReady):
+                retriever.encode_query("hi")

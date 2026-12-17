@@ -6,6 +6,9 @@ x-backend: &backend
     - model_cache:/home/app/.cache/huggingface
   env_file:
     - ./backend/.env
+  environment:
+    # 6.2: one shared search model. Set EMBEDDING_URL= (empty) to load it in each process.
+    EMBEDDING_URL: ${EMBEDDING_URL-http://embedder:8001}
   depends_on:
     db:
       condition: service_healthy
@@ -107,6 +110,19 @@ services:
     <<: *backend
     container_name: agentopsyn_agent
     command: celery -A backend worker -l info -Q agent -P threads -c 4 -n agent@%h
+
+  # 6.2: the only copy of the search model (about 1.9 GB). Web, worker and
+  # agent call it over the internal network. No sign-in, so never publish it.
+  embedder:
+    <<: *backend
+    container_name: agentopsyn_embedder
+    command: python manage.py embed_server --port 8001
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 600s
 
   scheduler:
     <<: *backend

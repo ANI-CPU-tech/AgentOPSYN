@@ -245,6 +245,11 @@ PAGING_SLACK_WEBHOOK_URL = os.getenv("PAGING_SLACK_WEBHOOK_URL", "").strip()
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3")
 EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "1024"))
 EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "16"))
+# 6.2: when set, web, worker and agent ask this service instead of each
+# loading their own 1.9 GB copy of the model. Empty: load it in-process.
+# Tests use in-process stand-ins, never the running service.
+EMBEDDING_URL = "" if TESTING else os.getenv("EMBEDDING_URL", "").rstrip("/")
+EMBEDDING_TIMEOUT_SECONDS = int(os.getenv("EMBEDDING_TIMEOUT_SECONDS", "120"))
 KNOWLEDGE_VECTOR_CANDIDATES = int(os.getenv("KNOWLEDGE_VECTOR_CANDIDATES", "50"))
 KNOWLEDGE_KEYWORD_CANDIDATES = int(os.getenv("KNOWLEDGE_KEYWORD_CANDIDATES", "50"))
 KNOWLEDGE_RRF_K = int(os.getenv("KNOWLEDGE_RRF_K", "60"))

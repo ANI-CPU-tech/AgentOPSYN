@@ -41,11 +41,34 @@ def _load_in_background():
         logger.exception("Could not load the embedding model")
 
 
+class RemoteModel:
+    """6.2: the one shared copy of the search model, in the `embedder` service."""
+
+    def encode(self, texts, batch_size=16, show_progress_bar=False, **_):
+        import numpy as np
+        import requests
+
+        try:
+            reply = requests.post(
+                f"{settings.EMBEDDING_URL}/embed",
+                json={"texts": list(texts), "batch_size": batch_size},
+                timeout=settings.EMBEDDING_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException as exc:
+            raise ModelNotReady("The search service is not answering.") from exc
+        if reply.status_code == 503:
+            raise ModelNotReady("The search model is still loading.")
+        reply.raise_for_status()
+        return np.array(reply.json()["vectors"], dtype=float)
+
+
 def get_model(wait: bool = True) -> SentenceTransformer:
     """The search model. With wait=False, never blocks: the first download is
     about 2 GB, so web requests and AI steps start it in the background and
     raise ModelNotReady until it is loaded."""
     global _loader
+    if settings.EMBEDDING_URL:
+        return RemoteModel()
     if _model is not None:
         return _model
     if wait:
@@ -130,6 +153,8 @@ def chunk_and_embed(
             batch_size=getattr(settings, "EMBEDDING_BATCH_SIZE", 16),
             show_progress_bar=False,
         )
+    except ModelNotReady as exc:
+        raise self.retry(exc=exc, countdown=60, max_retries=MODEL_WAIT_RETRIES)
     except Exception as exc:
         logger.error("Embedding failed for %s %s: %s", source_type, reference, exc)
         _mark(source_type, source_obj, "failed")
