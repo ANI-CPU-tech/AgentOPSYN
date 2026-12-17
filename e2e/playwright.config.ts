@@ -16,6 +16,8 @@ export default defineConfig({
   },
   projects: [
     { name: 'scenarios', testMatch: /scenarios\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
+    // 6.5: the production build behind local HTTPS; Caddy's own certificate is not trusted.
+    { name: 'prod', testMatch: /prod\.spec\.ts/, use: { ...devices['Desktop Chrome'], ignoreHTTPSErrors: true } },
     { name: 'layout-chromium', testMatch: /layout\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
     { name: 'layout-firefox', testMatch: /layout\.spec\.ts/, use: { ...devices['Desktop Firefox'] } },
     { name: 'layout-webkit', testMatch: /layout\.spec\.ts/, use: { ...devices['Desktop Safari'] } },

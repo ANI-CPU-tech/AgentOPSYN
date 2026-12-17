@@ -9,7 +9,8 @@
 #   scripts/e2e.sh dc ... # any docker compose command for the e2e project
 set -euo pipefail
 cd "$(dirname "$0")/.."
-dc() { docker compose -p runwise-e2e -f docker-compose.yml -f docker-compose.e2e.yml "$@"; }
+# E2E_PROJECT: another project name gives a separate database (e.g. a clean CI-like run).
+dc() { docker compose -p "${E2E_PROJECT:-runwise-e2e}" -f docker-compose.yml -f docker-compose.e2e.yml "$@"; }
 
 up() {
   dc up -d --build

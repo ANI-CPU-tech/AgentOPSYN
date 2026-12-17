@@ -1,0 +1,59 @@
+# 6.5: the production Compose file run locally behind an HTTPS proxy (Caddy
+# with its own local certificate). DEBUG is off, as in production. Stand-ins
+# replace only the AI model and the search model.
+#
+# It is a separate Compose project with its own database and settings file
+# (e2e/.prod.env, made by the script), so it never touches your data.
+# Start it with scripts/prod-check.sh.
+x-check-env: &check-env
+  AI_MODEL: openai/standin
+  AI_API_BASE: http://standins:9100/v1
+  AI_API_KEY: standin
+  EMBEDDING_URL: http://standins:9100
+
+services:
+  standins:
+    image: ${BACKEND_IMAGE:-agentopsyn-backend:local}
+    build: ./backend
+    command: python /e2e/standins.py
+    volumes:
+      - ./e2e:/e2e:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9100/health')"]
+      interval: 3s
+      retries: 20
+
+  proxy:
+    image: caddy:2.10
+    volumes:
+      - ./e2e/prod/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:18443:443"
+    depends_on:
+      - web
+      - frontend
+
+  web:
+    env_file: !override [./e2e/.prod.env]
+    environment: *check-env
+    ports: !reset []
+  worker:
+    env_file: !override [./e2e/.prod.env]
+    environment: *check-env
+    depends_on:
+      standins:
+        condition: service_healthy
+  agent:
+    env_file: !override [./e2e/.prod.env]
+    environment: *check-env
+    depends_on:
+      standins:
+        condition: service_healthy
+  scheduler:
+    env_file: !override [./e2e/.prod.env]
+    environment: *check-env
+  embedder:
+    profiles: ["off"]
+
+  frontend:
+    ports: !reset []

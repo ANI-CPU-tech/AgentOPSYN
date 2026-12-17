@@ -113,6 +113,23 @@ It is a separate Compose project (`runwise-e2e`, ports 18000 and 13000) with
 its own database, so your development data is never touched. Only the AI
 model, the search model and the tool server are stand-ins (`e2e/standins.py`).
 Each run clears the e2e project's Django cache so sign-up limits start fresh.
+`E2E_PROJECT=name scripts/e2e.sh test` uses another project and database, for
+example to repeat the CI job from a clean clone.
+
+## Production file behind HTTPS (6.5)
+
+```bash
+scripts/prod-check.sh test   # build docker-compose.prod.yml, put Caddy (HTTPS) in front, check it
+scripts/prod-check.sh stop   # never use `down -v`
+```
+
+It runs `docker-compose.prod.yml` with DEBUG off as Compose project
+`runwise-prod`, at https://localhost:18443 (Caddy's own certificate, so the
+browser warns). Its settings are made once in `e2e/.prod.env` (git ignores it).
+The check covers ready, HSTS, the https redirect, the host check, a secure
+sign-in cookie, a reload staying signed in, a document becoming searchable, an
+answer with a source, and sign-out. With DEBUG off only public https tool
+servers are allowed, so tool calls are covered by the e2e run instead.
 
 ## Search model service (6.2)
 
