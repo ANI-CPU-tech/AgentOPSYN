@@ -516,9 +516,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/AgentChat.tsx": {
-    "mtime": 1797491284.2433572,
-    "seen": 1797491308.72243,
-    "ast_hash": "a8f6eb176df0494fef98bfd37943dcf4",
+    "mtime": 1797493648.0749032,
+    "seen": 1797494645.9067545,
+    "ast_hash": "621ca6e124355b3f9a53165a39c70563",
     "semantic_hash": ""
   },
   "frontend/src/utils/api.ts": {
@@ -954,9 +954,9 @@
     "semantic_hash": ""
   },
   "frontend/src/components/RunView.tsx": {
-    "mtime": 1797491080.1472075,
-    "seen": 1797491308.7224743,
-    "ast_hash": "896c6870b5a332da4c1ed7763c6faba9",
+    "mtime": 1797493432.8899326,
+    "seen": 1797494645.906799,
+    "ast_hash": "8c17dacf937b17aff391499f2fc63e10",
     "semantic_hash": ""
   },
   ".github/copilot-instructions.md": {
@@ -972,9 +972,9 @@
     "semantic_hash": ""
   },
   "PROGRESS.md": {
-    "mtime": 1797492084.072544,
-    "seen": 1797492087.826087,
-    "ast_hash": "85cbc978e68eca596e3463d5a0bdb697",
+    "mtime": 1797494642.0729175,
+    "seen": 1797494645.9073884,
+    "ast_hash": "0a079a87e9846fe1d420e85bc9f5609c",
     "semantic_hash": ""
   },
   ".github/workflows/deploy.yml": {
@@ -1497,6 +1497,54 @@
     "mtime": 1797491808.7851005,
     "seen": 1797492087.8266664,
     "ast_hash": "85183f249e4d7a1dc1a19abe9c0e3887",
+    "semantic_hash": ""
+  },
+  "docker-compose.e2e.yml": {
+    "mtime": 1797492243.2865698,
+    "seen": 1797494645.9059827,
+    "ast_hash": "c15c9a04e601a38f1f6b1049e98872cd",
+    "semantic_hash": ""
+  },
+  "e2e/package.json": {
+    "mtime": 1797492358.3005598,
+    "seen": 1797494645.9060202,
+    "ast_hash": "85f1e03c6b18d61a48dea1aeb082c2d9",
+    "semantic_hash": ""
+  },
+  "e2e/playwright.config.ts": {
+    "mtime": 1797492639.961765,
+    "seen": 1797494645.9060214,
+    "ast_hash": "2d11343b9fb70ae9e84be63fea081d51",
+    "semantic_hash": ""
+  },
+  "e2e/standins.py": {
+    "mtime": 1797492988.9955509,
+    "seen": 1797494645.9060223,
+    "ast_hash": "3ff8cd211997a23f31ba58fdb9401343",
+    "semantic_hash": ""
+  },
+  "e2e/tests/helpers.ts": {
+    "mtime": 1797493246.9244225,
+    "seen": 1797494645.9060233,
+    "ast_hash": "7f4c0b224dff011997de7b6fbd60d99b",
+    "semantic_hash": ""
+  },
+  "e2e/tests/scenarios.spec.ts": {
+    "mtime": 1797494496.7925603,
+    "seen": 1797494645.906024,
+    "ast_hash": "e357b097483a2a51eae4b91bfc45bc29",
+    "semantic_hash": ""
+  },
+  "scripts/e2e.sh": {
+    "mtime": 1797492255.660682,
+    "seen": 1797494645.9071884,
+    "ast_hash": "25609114f2626fcec4cfb111b5819db6",
+    "semantic_hash": ""
+  },
+  "e2e/package-lock.json": {
+    "mtime": 1797492364.885333,
+    "seen": 1797494645.9078279,
+    "ast_hash": "5a3d0d04fb17fe36e1209b34ddfd9e77",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {

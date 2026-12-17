@@ -100,8 +100,11 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
 
 
   // Follow unfinished questions, also after a page reload.
-  const activeIds = items.filter((i) => needsPolling(i.run) || waitsForDecision(i.run)).map((i) => i.id).join(",");
-  const busyNow = items.some((i) => needsPolling(i.run));
+  // After Stop, keep checking until the worker has ended the run.
+  const [stopping, setStopping] = useState<Set<string>>(new Set());
+  const ending = (i: Item) => stopping.has(i.id) && !["cancelled", "done", "failed"].includes(i.run?.status ?? "done");
+  const activeIds = items.filter((i) => needsPolling(i.run) || waitsForDecision(i.run) || ending(i)).map((i) => i.id).join(",");
+  const busyNow = items.some((i) => needsPolling(i.run) || ending(i));
   useEffect(() => {
     if (!activeIds) return;
     let stopped = false;
@@ -159,6 +162,7 @@ export default function AgentChat({ canDecide }: { canDecide: boolean }) {
   }, []);
 
   const stop = async (id: string) => {
+    setStopping((old) => new Set(old).add(id));
     try {
       await api(`/query/${id}/cancel/`, "POST");
       await refresh(id);

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Phase 7: end-to-end run against the real stack with stand-ins for the AI
+# model, search model and tool server. Its own Compose project and database.
+#
+#   scripts/e2e.sh up     # build, start, migrate
+#   scripts/e2e.sh test   # run the Playwright scenarios (starts the stack first)
+#   scripts/e2e.sh stop   # stop the containers; data stays (never `down -v`)
+#   scripts/e2e.sh dc ... # any docker compose command for the e2e project
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dc() { docker compose -p runwise-e2e -f docker-compose.yml -f docker-compose.e2e.yml "$@"; }
+
+up() {
+  dc up -d --build
+  dc exec -T web sh -c "python wait_for_db.py && python manage.py migrate --noinput"
+  for _ in $(seq 1 90); do
+    curl -fs http://localhost:18000/api/health/ >/dev/null && curl -fs -o /dev/null http://localhost:13000/login && return 0
+    sleep 2
+  done
+  echo "The e2e stack did not answer in time." >&2
+  return 1
+}
+
+case "${1:-test}" in
+  up) up ;;
+  stop) dc stop ;;
+  dc) shift; dc "$@" ;;
+  test)
+    up
+    cd e2e
+    [ -d node_modules ] || npm ci
+    npx playwright test "${@:2}"
+    ;;
+  *) echo "Usage: $0 up|test|stop|dc" >&2; exit 2 ;;
+esac

@@ -391,7 +391,7 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(JSON.stringify(action.arguments, null, 2));
-  const [status, setStatus] = useState<ActionStatus>({
+  const fromAction = (): ActionStatus => ({
     status: action.status,
     retry_count: action.retry_count,
     execution_result: action.execution_result,
@@ -402,6 +402,14 @@ export function Proposal({ action, canDecide, onChange }: { action: RunAction; c
     page_result: action.page_result,
     executed_at: action.executed_at,
   });
+  const [status, setStatus] = useState<ActionStatus>(fromAction);
+  // 5.5: the chat polls the run; a decision made elsewhere (another person, Stop) must show here too.
+  const seenKey = `${action.status}|${action.undo_status}|${action.executed_at}`;
+  const [seen, setSeen] = useState(seenKey);
+  if (seen !== seenKey) {
+    setSeen(seenKey);
+    setStatus(fromAction());
+  }
 
   const working = status.status === 'approved' || status.status === 'executing' || status.undo_status === 'running';
   const onChangeRef = useRef(onChange);
