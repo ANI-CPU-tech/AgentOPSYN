@@ -972,9 +972,9 @@
     "semantic_hash": ""
   },
   "PROGRESS.md": {
-    "mtime": 1797490908.862306,
-    "seen": 1797490911.3799577,
-    "ast_hash": "7722f24782a762c9a731340deb279eea",
+    "mtime": 1797490960.9758947,
+    "seen": 1797490963.406428,
+    "ast_hash": "f87807f1bc9af5d8d8e144d307ba3265",
     "semantic_hash": ""
   },
   ".github/workflows/deploy.yml": {
@@ -1290,9 +1290,9 @@
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/settings/layout.tsx": {
-    "mtime": 1797490739.9821587,
-    "seen": 1797490771.9775715,
-    "ast_hash": "0bc214cd77613b42c4004bc8972f3964",
+    "mtime": 1797490934.1563525,
+    "seen": 1797490963.4055343,
+    "ast_hash": "2690b5ae84b37a6d09fe49440f544b5c",
     "semantic_hash": ""
   },
   "frontend/src/app/(app)/settings/page.tsx": {
@@ -1461,6 +1461,12 @@
     "mtime": 1797490752.0003812,
     "seen": 1797490771.9777243,
     "ast_hash": "765df402b9e40020ec4b76f5eb13ea51",
+    "semantic_hash": ""
+  },
+  "frontend/src/app/(app)/settings/documents/page.tsx": {
+    "mtime": 1797490943.7621202,
+    "seen": 1797490963.4055321,
+    "ast_hash": "1ccc9ac5ee3030460ece90060b2e807f",
     "semantic_hash": ""
   },
   "frontend/package-lock.json": {
