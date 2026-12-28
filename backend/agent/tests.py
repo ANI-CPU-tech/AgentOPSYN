@@ -552,6 +552,13 @@ class ApprovalTests(AgentTestCase):
         self.assertEqual(self.review(danger, False, 3).status_code, 200)  # Turned off.
         run = self.ask("Delete", replies=[CHANGE, said("DONE"), said("I cannot.")])
         self.assertIn("No tool that could make this change", run.notice)
+        self.assertNotIn("Do not say that a tool", self.prompts()[-1])
+
+    def test_a_change_that_was_not_suggested_is_not_blamed_on_a_tool(self):
+        self.with_delete_tool()
+        run = self.ask("Delete", replies=[CHANGE, said("DONE"), said("DONE"), said("Not suggested.")])
+        self.assertEqual((run.status, run.actions.count()), ("done", 0))
+        self.assertIn("Do not say that a tool", self.prompts()[-1])
 
 
 class RestartTests(AgentTestCase):

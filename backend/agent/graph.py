@@ -1104,6 +1104,13 @@ def answer(state: State):
         )
     else:
         change = "No change was made or suggested."
+        if state["wants_change"] and not notes and not state["stopped"]:
+            # No known reason: the model used to guess that a tool was missing.
+            change += (
+                " The person asked for one: say that no change was suggested this "
+                "time and that they can ask for it again on its own. Do not say "
+                "that a tool or connector is missing."
+            )
     usable = [f for f in findings if not f.get("failed")]
     text, cited = "", []
     try:
