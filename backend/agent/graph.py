@@ -687,12 +687,32 @@ def _search_for(item, usable):
     return min(searches, key=lambda t: len(t.tool.name)) if searches else None
 
 
+def _search_by_kind(item, usable):
+    """For a tool that needs a "channel_id": the connector's search for channels."""
+    kinds = {f.lower().rsplit("_", 1)[0] for f in _id_fields(item) if "_" in f}
+    return next(
+        (
+            t
+            for t in usable
+            if t.tool.server_id == item.tool.server_id
+            and t.tool.pk != item.tool.pk
+            and "search" in t.tool.name.lower()
+            and any(kind in t.tool.name.lower() for kind in kinds)
+        ),
+        None,
+    )
+
+
 def _with_searches(tools, usable):
     """A tool that needs an ID comes with its connector's search tool, so a name
     in the question can be looked up."""
     names = {t.name for t in tools}
     for item in list(tools):
-        search = _search_for(item, usable) if _id_fields(item) else None
+        search = (
+            _search_by_kind(item, usable) or _search_for(item, usable)
+            if _id_fields(item)
+            else None
+        )
         if search and search.name not in names:
             names.add(search.name)
             tools.append(search)

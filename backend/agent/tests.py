@@ -856,6 +856,20 @@ class SmallTextTests(TestCase):
             self.assertIn("Slack_send_message", chosen[:3])
             self.assertEqual({n.split("_")[0] for n in chosen[:3]}, {"GitHub", "Notion", "Slack"})
 
+    def test_a_channel_id_brings_the_channel_search(self):
+        server = McpServer(name="Slack")
+
+        def tool(name, field):
+            schema = {"properties": {field: {"type": "string"}}, "required": [field]}
+            return tools.UsableTool(name, McpTool(server=server, name=name, input_schema=schema), None)
+
+        read = tool("read_channel", "channel_id")
+        usable = [read, tool("search_public", "query"), tool("search_channels", "keywords")]
+        self.assertEqual(
+            [t.name for t in graph._with_searches([read], usable)],
+            ["read_channel", "search_channels"],
+        )
+
     def test_tools_are_chosen_by_words_while_the_model_loads(self):
         server = McpServer(name="S")
         many = [
