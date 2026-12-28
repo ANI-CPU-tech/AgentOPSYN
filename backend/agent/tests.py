@@ -832,6 +832,30 @@ class SmallTextTests(TestCase):
             chosen = tools.choose(few, "list repositories. List my GitHub repositories.")
         self.assertIn("search_repositories", [t.tool.name for t in chosen])
 
+    def test_each_named_connector_gets_its_tools(self):
+        # With three connectors, GitHub and Notion filled the space and the AI
+        # never saw the Slack tool it was asked to use.
+        big = {"properties": {f"p{i}": {"type": "string"} for i in range(30)}}
+        many = [
+            tools.UsableTool(
+                f"{server}_{name}", McpTool(server=McpServer(name=server), name=name,
+                                            fingerprint=f"{server}{name}", input_schema=big), None
+            )
+            for server, names in {
+                "GitHub": [f"list_commits_{i}" for i in range(9)],
+                "Notion": [f"read_page_{i}" for i in range(9)],
+                "Slack": ["schedule_message", "send_message"],
+            }.items()
+            for name in names
+        ]
+        question = "List commits in GitHub, read the page in Notion and send a message in Slack"
+        for model in (tools.ModelNotReady, lambda text: [1.0, 0.0]):
+            tools._tool_vector.cache_clear()
+            with mock.patch.object(tools, "encode_query", side_effect=model):
+                chosen = [t.name for t in tools.choose(many, question)]
+            self.assertIn("Slack_send_message", chosen[:3])
+            self.assertEqual({n.split("_")[0] for n in chosen[:3]}, {"GitHub", "Notion", "Slack"})
+
     def test_tools_are_chosen_by_words_while_the_model_loads(self):
         server = McpServer(name="S")
         many = [

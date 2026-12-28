@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import zip_longest
 
 from gateway import service
 from gateway.models import McpServer, McpTool, ToolGrant
@@ -113,6 +114,80 @@ def _words(text):
     return set(re.findall(r"[a-z0-9]+", text.lower()))
 
 
+def _singular(text):
+    return {w.rstrip("s") for w in _words(text.replace("_", " "))}
+
+
+def _by_closeness(tools, question):
+    def describe(item):
+        words = item.tool.name.replace("_", " ")
+        return f"{item.tool.server.name} {words}. {_clip(item.tool.description, 300)}"
+
+    try:
+        wanted = encode_query(question)
+        said = _singular(question)
+
+        def closeness(item):
+            vector = _tool_vector(item.tool.fingerprint, describe(item))
+            # "list the latest commits" names list_commits, not get_commit.
+            name = _singular(item.tool.name)
+            named = len(name & said) / (len(name) or 1)
+            return cosine_similarity(wanted, vector) + 0.1 * named
+
+    except ModelNotReady:
+        # Shared words until the search model is loaded. A word found in
+        # few tools, such as "repositories", counts more than "list".
+        asked = _words(question)
+        found = {id(item): _words(describe(item)) for item in tools}
+        seen_in = {}
+        for words in found.values():
+            for word in words & asked:
+                seen_in[word] = seen_in.get(word, 0) + 1
+
+        def closeness(item):
+            words = found[id(item)]
+            weight = sum(1 / seen_in[w] for w in words & asked)
+            return weight / (len(words) or 1) ** 0.5
+
+    # Tools that need no input are cheap and often find names, such as "who am I".
+    return sorted(
+        tools,
+        key=lambda i: closeness(i)
+        + (0.1 if not i.tool.input_schema.get("properties") else 0),
+        reverse=True,
+    )
+
+
+def _share(ranked, question):
+    """A question that names several connectors ("check GitHub, then post in
+    Slack") gets the best tools of each in turn, or one part's tools fill the
+    space. Each connector is ranked by the part of the question that names it."""
+    by_name = {}
+    for item in ranked:
+        by_name.setdefault(item.tool.server.name, []).append(item)
+
+    def naming(name, parts):
+        return [p for p in parts if re.search(rf"\b{re.escape(name)}\b", p, re.I)]
+
+    named = [n for n in by_name if naming(n, [question])]
+    if len(named) < 2:
+        return ranked
+    lines = re.split(r"\n+|[.?!]\s+", question)
+    # Such as the first line, a few words for the actions needed (graph._wanted).
+    shared = [p for p in lines if not any(naming(n, [p]) for n in named)]
+    groups = []
+    for name in named:
+        parts = list(shared)
+        for line in naming(name, lines):
+            if any(naming(other, [line]) for other in named if other != name):
+                parts += naming(name, re.split(r",\s*|\band\b|\bthen\b", line))
+            else:
+                parts.append(line)
+        groups.append(_by_closeness(by_name[name], " ".join(parts) or question))
+    turns = [item for turn in zip_longest(*groups) for item in turn if item]
+    return turns + [item for item in ranked if item.tool.server.name not in named]
+
+
 def choose(tools: list[UsableTool], question: str) -> list[UsableTool]:
     """The tools closest to the question, small enough for one request."""
     total = sum(len(json.dumps(item.as_function())) for item in tools)
@@ -120,39 +195,7 @@ def choose(tools: list[UsableTool], question: str) -> list[UsableTool]:
     # database fill the space and the one the question needs is left out.
     if len(tools) > MAX_TOOLS or total > MAX_TOOL_CHARS:
 
-        def describe(item):
-            words = item.tool.name.replace("_", " ")
-            return f"{item.tool.server.name} {words}. {_clip(item.tool.description, 300)}"
-
-        try:
-            wanted = encode_query(question)
-
-            def closeness(item):
-                vector = _tool_vector(item.tool.fingerprint, describe(item))
-                return cosine_similarity(wanted, vector)
-
-        except ModelNotReady:
-            # Shared words until the search model is loaded. A word found in
-            # few tools, such as "repositories", counts more than "list".
-            asked = _words(question)
-            found = {id(item): _words(describe(item)) for item in tools}
-            seen_in = {}
-            for words in found.values():
-                for word in words & asked:
-                    seen_in[word] = seen_in.get(word, 0) + 1
-
-            def closeness(item):
-                words = found[id(item)]
-                weight = sum(1 / seen_in[w] for w in words & asked)
-                return weight / (len(words) or 1) ** 0.5
-
-        # Tools that need no input are cheap and often find names, such as "who am I".
-        tools = sorted(
-            tools,
-            key=lambda i: closeness(i)
-            + (0.1 if not i.tool.input_schema.get("properties") else 0),
-            reverse=True,
-        )
+        tools = _share(_by_closeness(tools, question), question)
     chosen, left = [], MAX_TOOL_CHARS
     for item in tools:
         size = len(json.dumps(item.as_function()))
