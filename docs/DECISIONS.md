@@ -42,6 +42,7 @@
 | D34 | Q12: do not add Grafana now (D14 stays) | 2026-12-17 |
 | D35 | S19, S20: remove the old API-key code that nothing calls. Do not delete stored rows or tokens; list them and wait for the owner | 2026-12-17 |
 | D36 | B-1 to B-12 are approved, except where D26 to D35 differ | 2026-12-17 |
+| D37 | Slack MCP sign-in asks only to search and read public channels, read users, and send messages (`chat:write`). Every message still needs a person's approval (D7, D11, D19) | 2026-12-29 |
 
 ## Set by the builder, approved by the owner on 2026-12-17 (D36)
 

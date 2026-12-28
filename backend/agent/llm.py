@@ -129,6 +129,13 @@ def complete(
         }
     if "gpt-oss" in settings.AI_MODEL:
         extra["reasoning_effort"] = "low"
+    else:
+        # Other models may think at length first. A reply that is cut off is
+        # paid for twice and can use up the whole question's limit.
+        max_tokens = min(max_tokens * 2, MAX_REPLY_TOKENS)
+        if settings.AI_MODEL.startswith("openrouter/"):
+            # Not off: without any thinking the model suggested made-up changes.
+            extra["extra_body"] = {"reasoning": {"effort": "low"}}
     grown = False
 
     for attempt in range(1, MAX_ATTEMPTS + 1):

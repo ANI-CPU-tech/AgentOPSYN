@@ -306,7 +306,8 @@ def triage(state: State):
                 {"role": "user", "content": _question(run)},
             ],
             schema=TRIAGE_SCHEMA,
-            max_tokens=300,
+            # Thinking counts too; 300 cut the reply, so changes were ignored.
+            max_tokens=500,
         )
         data = json.loads(reply.content or "")
         result["service"] = str(data.get("service", "")).replace("\x00", "")[:100]
@@ -686,12 +687,32 @@ def _search_for(item, usable):
     return min(searches, key=lambda t: len(t.tool.name)) if searches else None
 
 
+def _search_by_kind(item, usable):
+    """For a tool that needs a "channel_id": the connector's search for channels."""
+    kinds = {f.lower().rsplit("_", 1)[0] for f in _id_fields(item) if "_" in f}
+    return next(
+        (
+            t
+            for t in usable
+            if t.tool.server_id == item.tool.server_id
+            and t.tool.pk != item.tool.pk
+            and "search" in t.tool.name.lower()
+            and any(kind in t.tool.name.lower() for kind in kinds)
+        ),
+        None,
+    )
+
+
 def _with_searches(tools, usable):
     """A tool that needs an ID comes with its connector's search tool, so a name
     in the question can be looked up."""
     names = {t.name for t in tools}
     for item in list(tools):
-        search = _search_for(item, usable) if _id_fields(item) else None
+        search = (
+            _search_by_kind(item, usable) or _search_for(item, usable)
+            if _id_fields(item)
+            else None
+        )
         if search and search.name not in names:
             names.add(search.name)
             tools.append(search)
@@ -1064,14 +1085,32 @@ def answer(state: State):
     findings = state["findings"]
     notes = list(state["notes"])
     if state["proposals"]:
+        actions = AgentAction.objects.filter(
+            pk__in=state["proposals"], org_id=run.org_id
+        ).order_by("position")
+        # Tool names come from outside servers, so keep only safe characters.
+        names = ", ".join(
+            re.sub(
+                r"[^A-Za-z0-9_-]+", "_", f"{a.payload['server']}_{a.payload['tool']}"
+            )[:60]
+            for a in actions
+        )
         change = (
-            f"{len(state['proposals'])} suggested change(s) will be shown to the person "
-            "below your answer and wait for approval. None has been made yet. Say "
-            "that it waits for the person's approval below; do not say that you "
-            "cannot do it."
+            "You have the tools for this. Suggested changes ready to run, waiting "
+            f"for approval: {names}. They will be shown to the person below your "
+            "answer. None has been made yet. Say that each one waits for the "
+            "person's approval below. Never say that you lack a tool for it or "
+            "that you cannot do it."
         )
     else:
         change = "No change was made or suggested."
+        if state["wants_change"] and not notes and not state["stopped"]:
+            # No known reason: the model used to guess that a tool was missing.
+            change += (
+                " The person asked for one: say that no change was suggested this "
+                "time and that they can ask for it again on its own. Do not say "
+                "that a tool or connector is missing."
+            )
     usable = [f for f in findings if not f.get("failed")]
     text, cited = "", []
     try:

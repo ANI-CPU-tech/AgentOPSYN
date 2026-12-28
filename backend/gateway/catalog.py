@@ -42,7 +42,7 @@ CONNECTORS = [
     Connector("clickup", "ClickUp", _PLAN, "Tasks and docs", "https://mcp.clickup.com/mcp"),
     Connector("monday", "monday.com", _PLAN, "Boards and tasks", "https://mcp.monday.com/mcp"),
     Connector("notion", "Notion", _TALK, "Runbooks and docs", "https://mcp.notion.com/mcp"),
-    Connector("slack", "Slack", _TALK, "Messages and threads", "https://mcp.slack.com/mcp", True, "https://api.slack.com/apps", "", "Slack may require a public HTTPS address for sign-in."),
+    Connector("slack", "Slack", _TALK, "Messages and threads", "https://mcp.slack.com/mcp", True, "https://api.slack.com/apps", "channels:history channels:read chat:write search:read.public search:read.users users:read", "Slack may require a public HTTPS address for sign-in."),
     Connector("miro", "Miro", _TALK, "Whiteboards and diagrams", "https://mcp.miro.com/"),
     Connector("figma", "Figma", _TALK, "Designs and components", "https://mcp.figma.com/mcp"),
     Connector("airtable", "Airtable", _TALK, "Tables and records", "https://mcp.airtable.com/mcp"),

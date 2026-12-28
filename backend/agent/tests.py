@@ -424,6 +424,8 @@ class ApprovalTests(AgentTestCase):
         data = self.api(self.admin).get(f"/api/query/{run.query_log_id}/").data
         self.assertEqual(data["run"]["actions"][0]["tool"], "delete_all")
         self.assertEqual(data["response_text"], "I suggest it.")
+        # The answer said "I do not have a tool" while its change was waiting.
+        self.assertIn("ready to run, waiting for approval: Fake_delete_all.", self.prompts()[-1])
 
     def test_approve_runs_separately_and_edit_is_refused_after(self):
         action = self.wait_for_approval().actions.get()
@@ -550,6 +552,13 @@ class ApprovalTests(AgentTestCase):
         self.assertEqual(self.review(danger, False, 3).status_code, 200)  # Turned off.
         run = self.ask("Delete", replies=[CHANGE, said("DONE"), said("I cannot.")])
         self.assertIn("No tool that could make this change", run.notice)
+        self.assertNotIn("Do not say that a tool", self.prompts()[-1])
+
+    def test_a_change_that_was_not_suggested_is_not_blamed_on_a_tool(self):
+        self.with_delete_tool()
+        run = self.ask("Delete", replies=[CHANGE, said("DONE"), said("DONE"), said("Not suggested.")])
+        self.assertEqual((run.status, run.actions.count()), ("done", 0))
+        self.assertIn("Do not say that a tool", self.prompts()[-1])
 
 
 class RestartTests(AgentTestCase):
@@ -830,6 +839,44 @@ class SmallTextTests(TestCase):
             chosen = tools.choose(few, "list repositories. List my GitHub repositories.")
         self.assertIn("search_repositories", [t.tool.name for t in chosen])
 
+    def test_each_named_connector_gets_its_tools(self):
+        # With three connectors, GitHub and Notion filled the space and the AI
+        # never saw the Slack tool it was asked to use.
+        big = {"properties": {f"p{i}": {"type": "string"} for i in range(30)}}
+        many = [
+            tools.UsableTool(
+                f"{server}_{name}", McpTool(server=McpServer(name=server), name=name,
+                                            fingerprint=f"{server}{name}", input_schema=big), None
+            )
+            for server, names in {
+                "GitHub": [f"list_commits_{i}" for i in range(9)],
+                "Notion": [f"read_page_{i}" for i in range(9)],
+                "Slack": ["schedule_message", "send_message"],
+            }.items()
+            for name in names
+        ]
+        question = "List commits in GitHub, read the page in Notion and send a message in Slack"
+        for model in (tools.ModelNotReady, lambda text: [1.0, 0.0]):
+            tools._tool_vector.cache_clear()
+            with mock.patch.object(tools, "encode_query", side_effect=model):
+                chosen = [t.name for t in tools.choose(many, question)]
+            self.assertIn("Slack_send_message", chosen[:3])
+            self.assertEqual({n.split("_")[0] for n in chosen[:3]}, {"GitHub", "Notion", "Slack"})
+
+    def test_a_channel_id_brings_the_channel_search(self):
+        server = McpServer(name="Slack")
+
+        def tool(name, field):
+            schema = {"properties": {field: {"type": "string"}}, "required": [field]}
+            return tools.UsableTool(name, McpTool(server=server, name=name, input_schema=schema), None)
+
+        read = tool("read_channel", "channel_id")
+        usable = [read, tool("search_public", "query"), tool("search_channels", "keywords")]
+        self.assertEqual(
+            [t.name for t in graph._with_searches([read], usable)],
+            ["read_channel", "search_channels"],
+        )
+
     def test_tools_are_chosen_by_words_while_the_model_loads(self):
         server = McpServer(name="S")
         many = [
@@ -957,6 +1004,15 @@ class LlmTests(TestCase):
         self.assertEqual(self.ask(max_tokens=1000).content, "hi")
         sizes = [c.kwargs["max_tokens"] for c in self.completion.call_args_list]
         self.assertEqual(sizes, [1000, 2000])
+
+    def test_other_models_get_room_to_think(self):
+        self.completion.side_effect = [self.reply()]
+        with override_settings(AI_MODEL="openrouter/other/model"):
+            self.ask(max_tokens=700)
+        self.assertEqual(self.completion.call_args.kwargs["max_tokens"], 1400)
+        self.assertEqual(
+            self.completion.call_args.kwargs["extra_body"], {"reasoning": {"effort": "low"}}
+        )
 
     def test_an_empty_reply_is_asked_again_only_once(self):
         self.completion.side_effect = [
