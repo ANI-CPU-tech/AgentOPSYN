@@ -306,7 +306,8 @@ def triage(state: State):
                 {"role": "user", "content": _question(run)},
             ],
             schema=TRIAGE_SCHEMA,
-            max_tokens=300,
+            # Thinking counts too; 300 cut the reply, so changes were ignored.
+            max_tokens=500,
         )
         data = json.loads(reply.content or "")
         result["service"] = str(data.get("service", "")).replace("\x00", "")[:100]
