@@ -960,6 +960,15 @@ class LlmTests(TestCase):
         sizes = [c.kwargs["max_tokens"] for c in self.completion.call_args_list]
         self.assertEqual(sizes, [1000, 2000])
 
+    def test_other_models_get_room_to_think(self):
+        self.completion.side_effect = [self.reply()]
+        with override_settings(AI_MODEL="openrouter/other/model"):
+            self.ask(max_tokens=700)
+        self.assertEqual(self.completion.call_args.kwargs["max_tokens"], 1400)
+        self.assertEqual(
+            self.completion.call_args.kwargs["extra_body"], {"reasoning": {"effort": "low"}}
+        )
+
     def test_an_empty_reply_is_asked_again_only_once(self):
         self.completion.side_effect = [
             self.cut_reply("", "stop"),
