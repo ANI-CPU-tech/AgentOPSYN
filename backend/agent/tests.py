@@ -424,6 +424,8 @@ class ApprovalTests(AgentTestCase):
         data = self.api(self.admin).get(f"/api/query/{run.query_log_id}/").data
         self.assertEqual(data["run"]["actions"][0]["tool"], "delete_all")
         self.assertEqual(data["response_text"], "I suggest it.")
+        # The answer said "I do not have a tool" while its change was waiting.
+        self.assertIn("ready to run, waiting for approval: Fake_delete_all.", self.prompts()[-1])
 
     def test_approve_runs_separately_and_edit_is_refused_after(self):
         action = self.wait_for_approval().actions.get()

@@ -65,6 +65,7 @@ Checked on 2026-12-08. Line numbers may move.
 | B47 | Web, worker and agent still import PyTorch through `sentence_transformers` at start (about 400 MB each) although the embedder now holds the model; a lazy import would save it but tests patch that name | `backend/knowledge/tasks.py` | Open | Low |
 | B48 | Fixed 2026-12-17 (3.8): each tool call listed every tool again. A run's read calls now share one listing per server and person (at most 120 s old); the changed-tool check still runs on each call. Still open, low: each call opens its own connection (one `server/discover` round trip) | `backend/gateway/service.py` `_listing_for`, `backend/gateway/client.py` `call_tool` | Fixed (listing) | Low |
 | B49 | Fixed 2026-12-17 (6.5, found by running the CI job from a clean clone): `scripts/e2e.sh` relied on a root `.env` link that only exists on a set-up machine, so the CI `e2e` job would fail at once with `required variable DB_PASSWORD is missing a value`. It now passes `--env-file backend/.env` | `scripts/e2e.sh` | Fixed | — |
+| B50 | Fixed 2026-12-29 (found with a real Slack workspace): the answer said "I do not have a Slack messaging tool" while its own suggested `slack_send_message` waited for approval. The answer step was told only how many changes waited; it now gets their tool names. The model writes the sentence, so a wrong one is less likely, not impossible | `backend/agent/graph.py` `answer` | Fixed | Low |
 
 ## Fixed on 2026-12-08
 

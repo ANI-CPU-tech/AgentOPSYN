@@ -1064,11 +1064,22 @@ def answer(state: State):
     findings = state["findings"]
     notes = list(state["notes"])
     if state["proposals"]:
+        actions = AgentAction.objects.filter(
+            pk__in=state["proposals"], org_id=run.org_id
+        ).order_by("position")
+        # Tool names come from outside servers, so keep only safe characters.
+        names = ", ".join(
+            re.sub(
+                r"[^A-Za-z0-9_-]+", "_", f"{a.payload['server']}_{a.payload['tool']}"
+            )[:60]
+            for a in actions
+        )
         change = (
-            f"{len(state['proposals'])} suggested change(s) will be shown to the person "
-            "below your answer and wait for approval. None has been made yet. Say "
-            "that it waits for the person's approval below; do not say that you "
-            "cannot do it."
+            "You have the tools for this. Suggested changes ready to run, waiting "
+            f"for approval: {names}. They will be shown to the person below your "
+            "answer. None has been made yet. Say that each one waits for the "
+            "person's approval below. Never say that you lack a tool for it or "
+            "that you cannot do it."
         )
     else:
         change = "No change was made or suggested."
